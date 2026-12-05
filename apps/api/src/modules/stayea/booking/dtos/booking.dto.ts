@@ -4,12 +4,22 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsUUID,
   IsOptional,
   IsString,
   Min,
 } from "class-validator"
+import type {
+  TransportTripType,
+  TransportVehicleClass,
+  TransportZoneId,
+} from "@/modules/stayea/booking/transport-pricing"
 
 export class CreateBookingDto {
+  @IsOptional()
+  @IsUUID()
+  requestId?: string
+
   @ApiProperty({
     enum: ["stay", "flight", "experience", "package", "combo", "transport"],
     example: "stay",
@@ -73,18 +83,80 @@ export class CreateBookingDto {
   })
   @IsOptional()
   details?: {
+    expectedBaseAmount?: number
     stayId?: string
     roomType?: string
+    ratePlan?: string
+    ratePlanId?: string
+    adultCount?: number
+    childCount?: number
+    childAges?: number[]
+    childSurcharges?: number
     nightCount?: number
     flightId?: string
     flightNumber?: string
     seatClass?: string
     experienceId?: string
     packageId?: string
+    serviceId?: string
+    referralCode?: string
+    airportTransferAddon?: "sedan_4" | "suv_7" | null
+    transportQuote?: {
+      pickupZone?: TransportZoneId
+      dropoffZone?: TransportZoneId
+      vehicleType?: TransportVehicleClass
+      tripType?: TransportTripType
+      pickupTime?: string
+      flightNumber?: string
+    }
     passengers?: { fullName: string; idNumber?: string; type: "adult" | "child" }[]
     contactInfo?: { fullName: string; email: string; phone: string; note?: string }
     metadata?: Record<string, unknown>
   }
+}
+
+export class TransportQuoteDto {
+  @ApiProperty({ example: "pqc_airport" })
+  @IsEnum([
+    "pqc_airport",
+    "duong_dong",
+    "bai_truong",
+    "bai_vong",
+    "ham_ninh",
+    "bai_sao_khem",
+    "sunset_town",
+    "ong_lang",
+    "grand_world",
+  ])
+  pickupZone: TransportZoneId
+
+  @ApiProperty({ example: "duong_dong" })
+  @IsEnum([
+    "pqc_airport",
+    "duong_dong",
+    "bai_truong",
+    "bai_vong",
+    "ham_ninh",
+    "bai_sao_khem",
+    "sunset_town",
+    "ong_lang",
+    "grand_world",
+  ])
+  dropoffZone: TransportZoneId
+
+  @ApiProperty({ enum: ["sedan_4", "suv_7", "limousine_16", "motorbike"], example: "sedan_4" })
+  @IsEnum(["sedan_4", "suv_7", "limousine_16", "motorbike"])
+  vehicleType: TransportVehicleClass
+
+  @ApiPropertyOptional({ enum: ["one_way", "round_trip"], default: "one_way" })
+  @IsOptional()
+  @IsEnum(["one_way", "round_trip"])
+  tripType?: TransportTripType
+
+  @ApiPropertyOptional({ example: "14:30" })
+  @IsOptional()
+  @IsString()
+  pickupTime?: string
 }
 
 export class UpdateBookingStatusDto {

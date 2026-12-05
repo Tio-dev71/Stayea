@@ -1,9 +1,11 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import {
   Calendar as CalendarIcon,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Lock,
   Minus,
   Plus,
@@ -25,8 +27,29 @@ interface DaySlot {
   dayNumber: number
   isAvailable: boolean
   slots: number
+  fleetCapacity?: number
+  booked?: number
   priceOverride?: number
   isWeekend?: boolean
+}
+
+function buildDaysForMonth(year: number, monthIndex: number, defaultSlots: number): DaySlot[] {
+  const daysInMonth = new Date(year, monthIndex + 1, 0).getDate()
+  return Array.from({ length: daysInMonth }, (_, i) => {
+    const day = i + 1
+    const monthStr = String(monthIndex + 1).padStart(2, "0")
+    const dayStr = String(day).padStart(2, "0")
+    const date = `${year}-${monthStr}-${dayStr}`
+    const dayOfWeek = new Date(year, monthIndex, day).getDay()
+    const isWeekend = dayOfWeek === 0 || dayOfWeek === 6
+    return {
+      date,
+      dayNumber: day,
+      isAvailable: true,
+      slots: defaultSlots,
+      isWeekend,
+    }
+  })
 }
 
 export function PartnerInventoryCalendar({
@@ -36,7 +59,14 @@ export function PartnerInventoryCalendar({
   const [selectedServiceId, setSelectedServiceId] = useState<string>(
     initialServiceId || services[0]?.id || ""
   )
-  const [selectedMonth] = useState("Tháng 11 / 2026")
+  const [currentMonthDate, setCurrentMonthDate] = useState<Date>(() => {
+    const now = new Date()
+    return new Date(now.getFullYear(), now.getMonth(), 1)
+  })
+  const currentYear = currentMonthDate.getFullYear()
+  const currentMonthIndex = currentMonthDate.getMonth()
+  const selectedMonth = `Tháng ${currentMonthIndex + 1} / ${currentYear}`
+  const leadingEmptyDays = (new Date(currentYear, currentMonthIndex, 1).getDay() + 6) % 7
   const [savedNotice, setSavedNotice] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
 
@@ -45,7 +75,7 @@ export function PartnerInventoryCalendar({
   const serviceTotalUnits =
     Number(activeService?.attributes?.totalUnits) ||
     Number(activeService?.attributes?.capacity) ||
-    (activeService?.serviceType === "transport" ? 5 : activeService?.serviceType === "experience" ? 20 : 1)
+    (activeService?.serviceType === "experience" ? 20 : 1)
 
   const unitName =
     activeService?.serviceType === "transport"
@@ -61,63 +91,49 @@ export function PartnerInventoryCalendar({
     setBatchSlots(serviceTotalUnits)
   }, [selectedServiceId, serviceTotalUnits])
 
-  // Generate 30 days for current calendar (Nov 2026)
-  const [calendarDays, setCalendarDays] = useState<DaySlot[]>(() => {
-    return Array.from({ length: 30 }, (_, i) => {
-      const day = i + 1
-      const dayStr = day < 10 ? `0${day}` : `${day}`
-      const date = `2026-11-${dayStr}`
-      const isWeekend = (day + 5) % 7 === 0 || (day + 5) % 7 === 6
+  // Generate dynamic calendar slots for active month & year
+  const [calendarDays, setCalendarDays] = useState<DaySlot[]>(() =>
+    buildDaysForMonth(currentYear, currentMonthIndex, serviceTotalUnits)
+  )
 
-      return {
-        date,
-        dayNumber: day,
-        isAvailable: true,
-        slots: serviceTotalUnits,
-        isWeekend,
-      }
-    })
-  })
+  const handleShiftMonth = useCallback((delta: number) => {
+    setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + delta, 1))
+  }, [])
 
-  // Load backend inventory records for selected service
+  // Load backend inventory records for selected service and month
   useEffect(() => {
     if (!selectedServiceId) return
     let isCancelled = false
 
+    const baseDays = buildDaysForMonth(currentYear, currentMonthIndex, serviceTotalUnits)
+    setCalendarDays(baseDays)
+
     async function loadInventory() {
       try {
-        const records = await stayeaApi.getPartnerInventory(selectedServiceId)
+        const records = await stayeaApi.getPartnerInventory(selectedServiceId, baseDays[0]?.date, baseDays.at(-1)?.date)
         if (isCancelled || !Array.isArray(records) || records.length === 0) {
-          // If no inventory exists in backend, reset to current service total units
-          setCalendarDays((prev) =>
-            prev.map((d) => ({
-              ...d,
-              slots: serviceTotalUnits,
-              isAvailable: true,
-            }))
-          )
           return
         }
 
         const recordMap = new Map(records.map((r: any) => [r.date, r]))
-        setCalendarDays((prev) =>
-          prev.map((d) => {
+        setCalendarDays(
+          baseDays.map((d) => {
             const matched = recordMap.get(d.date) as any
             if (matched) {
-              const totalSlots = matched.totalSlots !== undefined && matched.totalSlots !== null
-                ? Number(matched.totalSlots)
-                : serviceTotalUnits
+              const totalSlots =
+                matched.totalSlots !== undefined && matched.totalSlots !== null
+                  ? Number(matched.totalSlots)
+                  : serviceTotalUnits
               return {
                 ...d,
                 isAvailable: matched.isAvailable ?? true,
                 slots: totalSlots,
+                fleetCapacity: matched.fleetCapacity,
+                booked: Number(matched.bookedSlots) || 0,
                 priceOverride: matched.priceOverride ? Number(matched.priceOverride) : undefined,
               }
             }
-            return {
-              ...d,
-              slots: serviceTotalUnits,
-            }
+            return d
           })
         )
       } catch (err) {
@@ -129,112 +145,46 @@ export function PartnerInventoryCalendar({
     return () => {
       isCancelled = true
     }
-  }, [selectedServiceId, serviceTotalUnits])
+  }, [selectedServiceId, serviceTotalUnits, currentYear, currentMonthIndex])
 
-  const syncDaysToBackend = async (days: DaySlot[]) => {
-    if (!selectedServiceId) return
+  async function saveChanges(changes: DaySlot[]) {
+    if (isSyncing || !selectedServiceId || !changes.length) return
     setIsSyncing(true)
-    const dates = days.map((d) => ({
-      date: d.date,
-      isAvailable: d.isAvailable,
-      totalSlots: d.slots,
-      priceOverride: d.priceOverride,
-    }))
-
     try {
-      const ok = await stayeaApi.bulkUpdatePartnerInventory({
-        serviceId: selectedServiceId,
-        dates,
-      })
-      if (ok) {
-        setSavedNotice(true)
-        setTimeout(() => setSavedNotice(false), 2500)
-      }
-    } catch {
-      toast.error("Không thể đồng bộ lịch tồn kho lên máy chủ.")
-    } finally {
-      setIsSyncing(false)
+      const dates = changes.map(d => ({ date: d.date, isAvailable: d.isAvailable, totalSlots: d.slots }))
+      const ok = await stayeaApi.bulkUpdatePartnerInventory({ serviceId: selectedServiceId, dates })
+      if (!ok) throw new Error("Không lưu được lịch. Kiểm tra lại số lượng đã đặt.")
+      const saved = new Map(changes.map(d => [d.date, d]))
+      setCalendarDays(previous => previous.map(d => saved.get(d.date) ?? d))
+      setSavedNotice(true)
+      setTimeout(() => setSavedNotice(false), 2500)
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể lưu lịch.")
+    } finally { setIsSyncing(false) }
+  }
+
+  const toggleDayAvailability = (index: number, event: React.MouseEvent) => {
+    event.stopPropagation()
+    const day = calendarDays[index]
+    if (day) void saveChanges([{ ...day, isAvailable: !day.isAvailable, slots: day.slots || serviceTotalUnits }])
+  }
+  const adjustDaySlots = (index: number, delta: number, event: React.MouseEvent) => {
+    event.stopPropagation()
+    const day = calendarDays[index]
+    if (day) {
+      const slots = Math.max(day.booked ?? 0, day.slots + delta)
+      void saveChanges([{ ...day, slots, isAvailable: slots > 0 }])
     }
   }
-
-  // Toggle Day Availability (Open / Close)
-  const toggleDayAvailability = (index: number, e?: React.MouseEvent) => {
-    if (e) e.stopPropagation()
-    setCalendarDays((prev) => {
-      const updated = [...prev]
-      const current = updated[index]
-      if (current) {
-        const nextAvail = !current.isAvailable
-        updated[index] = {
-          ...current,
-          isAvailable: nextAvail,
-          slots: nextAvail ? (current.slots > 0 ? current.slots : serviceTotalUnits) : 0,
-        }
-      }
-      syncDaysToBackend(updated)
-      return updated
-    })
-  }
-
-  // Adjust slots for a single day (+1 or -1)
-  const adjustDaySlots = (index: number, delta: number, e: React.MouseEvent) => {
-    e.stopPropagation()
-    setCalendarDays((prev) => {
-      const updated = [...prev]
-      const current = updated[index]
-      if (current) {
-        const newSlots = Math.max(0, current.slots + delta)
-        updated[index] = {
-          ...current,
-          slots: newSlots,
-          isAvailable: newSlots > 0,
-        }
-      }
-      syncDaysToBackend(updated)
-      return updated
-    })
-  }
-
-  // Bulk Apply Total Units to entire month
-  const handleApplyBatchSlots = () => {
-    const targetSlots = Math.max(1, Number(batchSlots) || 1)
-    setCalendarDays((prev) => {
-      const updated = prev.map((d) => ({
-        ...d,
-        slots: targetSlots,
-        isAvailable: true,
-      }))
-      syncDaysToBackend(updated)
-      return updated
-    })
-    toast.success(`Đã cập nhật toàn bộ tháng thành ${targetSlots} ${unitName}/ngày!`)
-  }
-
-  const handleBulkOpenWeekend = () => {
-    setCalendarDays((prev) => {
-      const updated = prev.map((d) =>
-        d.isWeekend ? { ...d, isAvailable: true, slots: Math.max(1, d.slots || serviceTotalUnits) } : d
-      )
-      syncDaysToBackend(updated)
-      return updated
-    })
-    toast.success("Đã mở nhận khách các ngày cuối tuần!")
-  }
-
-  const handleBulkCloseMonth = () => {
-    setCalendarDays((prev) => {
-      const updated = prev.map((d) => ({ ...d, isAvailable: false, slots: 0 }))
-      syncDaysToBackend(updated)
-      return updated
-    })
-    toast.info("Đã đóng nhận khách toàn bộ tháng.")
-  }
+  const handleApplyBatchSlots = () => void saveChanges(calendarDays.map(day => ({ ...day, slots: batchSlots, isAvailable: true })))
+  const handleBulkOpenWeekend = () => void saveChanges(calendarDays.filter(day => day.isWeekend).map(day => ({ ...day, isAvailable: true, slots: day.slots || serviceTotalUnits })))
+  const handleBulkCloseMonth = () => void saveChanges(calendarDays.map(day => ({ ...day, isAvailable: false })))
 
   if (services.length === 0) {
     return (
-      <div className="text-center py-16 bg-slate-900/60 rounded-2xl border border-dashed border-slate-800">
-        <CalendarIcon className="w-12 h-12 text-slate-600 mx-auto mb-3" />
-        <h3 className="text-base font-semibold text-slate-300">Chưa có dịch vụ nào</h3>
+      <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-200 shadow-xs">
+        <CalendarIcon className="w-12 h-12 text-slate-300 mx-auto mb-3" />
+        <h3 className="text-base font-semibold text-slate-800">Chưa có dịch vụ nào</h3>
         <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
           Vui lòng thêm dịch vụ ở tab &quot;Quản lý Dịch vụ&quot; trước khi cài đặt lịch và tồn kho.
         </p>
@@ -243,7 +193,7 @@ export function PartnerInventoryCalendar({
   }
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={isSyncing} className="space-y-6">
       {/* Top Selector & Service Switcher */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4 bg-white border border-slate-200/90 rounded-2xl p-5 shadow-xs">
         <div className="flex items-center gap-3">
@@ -331,13 +281,31 @@ export function PartnerInventoryCalendar({
       <div className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-xs">
         {/* Month Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100 flex-wrap gap-2">
-          <div className="flex items-center gap-3">
-            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
-              <span>{selectedMonth}</span>
-              <span className="text-xs font-normal text-slate-500">
-                (Bấm Bật/Tắt khóa hoặc dùng nút &quot;+ / -&quot; để tăng giảm số lượng từng ngày)
+          <div className="flex items-center gap-3 flex-wrap">
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                onClick={() => handleShiftMonth(-1)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer"
+                aria-label="Tháng trước"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <span className="px-2 text-sm font-bold text-slate-900 min-w-[120px] text-center">
+                {selectedMonth}
               </span>
-            </h3>
+              <button
+                type="button"
+                onClick={() => handleShiftMonth(1)}
+                className="p-1.5 rounded-lg text-slate-600 hover:bg-white hover:text-slate-900 transition-colors cursor-pointer"
+                aria-label="Tháng sau"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
+            <span className="text-xs font-normal text-slate-500">
+              (Bấm Bật/Tắt khóa hoặc dùng nút &quot;+ / -&quot; để tăng giảm số lượng từng ngày)
+            </span>
           </div>
 
           <div className="flex items-center gap-2">
@@ -368,6 +336,9 @@ export function PartnerInventoryCalendar({
 
         {/* Calendar Grid */}
         <div className="grid grid-cols-7 gap-2 mt-2">
+          {Array.from({ length: leadingEmptyDays }).map((_, blankIdx) => (
+            <div key={`empty-${blankIdx}`} className="min-h-[105px] rounded-xl bg-slate-50/40" />
+          ))}
           {calendarDays.map((slot, idx) => {
             const isAvail = slot.isAvailable && slot.slots > 0
             const basePrice = activeService ? Number.parseInt(activeService.price) : 1500000
@@ -415,7 +386,7 @@ export function PartnerInventoryCalendar({
                   {isAvail ? (
                     <div className="flex items-center justify-between mt-1 pt-1 border-t border-emerald-100">
                       <span className="text-[10px] font-semibold text-emerald-900">
-                        Còn {slot.slots} {unitName}
+                        Còn {Math.max(0, Math.min(slot.slots, slot.fleetCapacity ?? Infinity) - (slot.booked ?? 0))} {unitName}
                       </span>
                       <div className="flex items-center gap-0.5">
                         <button
@@ -464,6 +435,6 @@ export function PartnerInventoryCalendar({
           </div>
         </div>
       </div>
-    </div>
+    </fieldset>
   )
 }

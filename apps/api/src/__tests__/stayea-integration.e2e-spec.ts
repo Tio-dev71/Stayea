@@ -1,3 +1,6 @@
+import { stayeaAccommodationsTable } from "@workspace/database"
+import { DB_TOKEN, type DrizzleDb } from "@/app/database/db.port"
+import { eq } from "drizzle-orm"
 import crypto from "node:crypto"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { USER_ROLE_REPOSITORY } from "@/modules/auth/application/ports/user-role.repository.port.js"
@@ -54,6 +57,7 @@ describe("STAYEA Full Platform E2E Integration Suite", () => {
   }, 30000)
 
   afterAll(async () => {
+    if (prefix) await app.get<DrizzleDb>(DB_TOKEN).delete(stayeaAccommodationsTable).where(eq(stayeaAccommodationsTable.id, prefix))
     await app.close()
   })
 
@@ -128,12 +132,14 @@ describe("STAYEA Full Platform E2E Integration Suite", () => {
     const bookingAmount = 3_500_000
 
     it("creates a customer booking with pending status and 15-minute hold", async () => {
+      await app.get<DrizzleDb>(DB_TOKEN).insert(stayeaAccommodationsTable).values({ id: prefix, slug: prefix, title: "Villa", location: "Phú Quốc", category: "villa", pricePerNight: String(bookingAmount / 4), imageUrl: "" })
       const payload = {
+        details: { stayId: prefix },
         title: "Villa Sunset Grand View Phú Quốc",
         bookingType: "stay",
         destination: "Dương Đông, Phú Quốc",
-        startDate: "2026-11-10",
-        endDate: "2026-11-14",
+        startDate: new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10),
+        endDate: new Date(Date.now() + 9 * 86400000).toISOString().slice(0, 10),
         totalAmount: bookingAmount,
         guestCount: 2,
       }
@@ -151,7 +157,7 @@ describe("STAYEA Full Platform E2E Integration Suite", () => {
       expect(body.paymentStatus).toBe("unpaid")
 
       createdBookingCode = body.bookingCode
-      expect(createdBookingCode).toMatch(/^STA-\d{6}-\d{4}$/)
+      expect(createdBookingCode).toMatch(/^STA-\d{6}-[A-F0-9]{16}$/)
     })
 
     it("confirms booking atomically upon verified bank payment webhook", async () => {

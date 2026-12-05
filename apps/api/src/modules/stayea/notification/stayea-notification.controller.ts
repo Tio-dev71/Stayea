@@ -10,7 +10,7 @@ import {
 } from "@nestjs/common"
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger"
 
-import { Public } from "@/shared-kernel/infrastructure/decorators/public.decorator"
+import { Roles } from "@/shared-kernel/infrastructure/decorators/roles.decorator"
 import { UseEnvelope } from "@/shared-kernel/infrastructure/decorators/use-envelope.decorator"
 
 import {
@@ -18,79 +18,115 @@ import {
   MarkReadDto,
 } from "@/modules/stayea/notification/dtos/notification.dto"
 import { StayeaNotificationService } from "@/modules/stayea/notification/stayea-notification.service"
+import { StayeaPartnerService } from "@/modules/stayea/partner/stayea-partner.service"
 
 @ApiTags("Stayea - Notification Center")
+@ApiBearerAuth()
 @Controller("stayea/notifications")
 export class StayeaNotificationController {
-  constructor(private readonly notifService: StayeaNotificationService) {}
+  constructor(
+    private readonly notifService: StayeaNotificationService,
+    private readonly partnerService: StayeaPartnerService
+  ) {}
 
-  @Public()
-  @ApiBearerAuth()
+  private async resolveReaderIdentity(
+    req: { user: { id: string; roles?: string[] } },
+    requestedRole?: "user" | "partner" | "admin",
+    requestedReaderId?: string
+  ): Promise<{ readerId: string; readerRole: "user" | "partner" | "admin" }> {
+    const roles = req.user.roles || []
+    const isAdmin = roles.includes("ADMIN")
+
+    if (requestedRole === "admin" && isAdmin) {
+      return { readerId: req.user.id, readerRole: "admin" }
+    }
+
+    if (requestedRole === "partner" && (roles.includes("PARTNER") || isAdmin)) {
+      const authorizedPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+        req.user.id,
+        roles,
+        requestedReaderId
+      )
+      return { readerId: authorizedPartnerId, readerRole: "partner" }
+    }
+
+    return { readerId: req.user.id, readerRole: "user" }
+  }
+
+  @Roles("ADMIN")
   @Post("broadcast")
   @UseEnvelope()
   @ApiOperation({
     summary: "Admin broadcast or send direct notification to Hub partners, Users, or All",
   })
   async createBroadcast(
-    @Request() req: { user?: { id: string; name?: string } },
+    @Request() req: { user: { id: string; name?: string } },
     @Body() dto: CreateNotificationDto
   ) {
-    const senderId = req.user?.id || "admin"
-    const senderName = dto.senderName || req.user?.name || "Ban Quản Trị STAYEA"
+    const senderId = req.user.id
+    const senderName = dto.senderName || req.user.name || "Ban Quản Trị STAYEA"
     return this.notifService.createNotification(senderId, senderName, dto)
   }
 
-  @Public()
-  @ApiBearerAuth()
   @Get("my")
   @UseEnvelope()
   @ApiOperation({
-    summary: "Get notifications for current user or partner",
+    summary: "Get notifications for current authenticated user, partner, or admin",
   })
   async getMyNotifications(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Query("readerId") readerId?: string,
     @Query("role") role: "user" | "partner" | "admin" = "user",
     @Query("limit") limit = "30"
   ) {
-    const targetReaderId = readerId || req.user?.id || "guest"
+    const resolved = await this.resolveReaderIdentity(req, role, readerId)
     return this.notifService.getNotificationsForReader(
-      targetReaderId,
-      role,
-      Number(limit) || 30
+      resolved.readerId,
+      resolved.readerRole,
+      Math.min(Number(limit) || 30, 100)
     )
   }
 
-  @Public()
   @Post(":id/read")
   @UseEnvelope()
   @ApiOperation({ summary: "Mark a notification as read" })
   async markRead(
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Param("id") id: string,
     @Body() body: MarkReadDto
   ) {
-    return this.notifService.markAsRead(id, body.readerId, body.readerRole)
+    const resolved = await this.resolveReaderIdentity(
+      req,
+      body.readerRole,
+      body.readerId
+    )
+    return this.notifService.markAsRead(id, resolved.readerId, resolved.readerRole)
   }
 
-  @Public()
   @Post("read-all")
   @UseEnvelope()
   @ApiOperation({ summary: "Mark all notifications as read" })
-  async markAllRead(@Body() body: MarkReadDto) {
-    return this.notifService.markAllAsRead(body.readerId, body.readerRole)
+  async markAllRead(
+    @Request() req: { user: { id: string; roles?: string[] } },
+    @Body() body: MarkReadDto
+  ) {
+    const resolved = await this.resolveReaderIdentity(
+      req,
+      body.readerRole,
+      body.readerId
+    )
+    return this.notifService.markAllAsRead(resolved.readerId, resolved.readerRole)
   }
 
-  @Public()
-  @ApiBearerAuth()
+  @Roles("ADMIN")
   @Get("admin/history")
   @UseEnvelope()
   @ApiOperation({ summary: "Admin view: Get all sent broadcast notifications" })
   async getAdminHistory(@Query("limit") limit = "50") {
-    return this.notifService.getAdminBroadcastHistory(Number(limit) || 50)
+    return this.notifService.getAdminBroadcastHistory(Math.min(Number(limit) || 50, 100))
   }
 
-  @Public()
-  @ApiBearerAuth()
+  @Roles("ADMIN")
   @Delete("admin/:id")
   @UseEnvelope()
   @ApiOperation({ summary: "Admin delete a notification" })
@@ -98,4 +134,3 @@ export class StayeaNotificationController {
     return this.notifService.deleteNotification(id)
   }
 }
-

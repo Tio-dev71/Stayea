@@ -1,5 +1,6 @@
 "use client"
 
+import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
 import { toast } from "sonner"
 import Image from "next/image"
@@ -139,51 +140,6 @@ export interface RatePlanItem {
   readonly cancellation: string
 }
 
-const DEFAULT_RATE_PLANS: RatePlanItem[] = [
-  {
-    id: "standard",
-    name: "Gói Nghỉ Dưỡng Tiêu Chuẩn (Bao gồm Bữa Sáng Buffet)",
-    badge: "Phổ biến nhất",
-    badgeColor: "bg-emerald-100 text-emerald-800 border-emerald-200",
-    multiplier: 1.0,
-    perks: [
-      "Bữa sáng buffet quốc tế hằng ngày cho 2 khách người lớn",
-      "Miễn phí sử dụng hồ bơi vô cực & bãi biển riêng",
-      "Nước khoáng, trà và cà phê setup tại phòng mỗi ngày",
-      "Hủy phòng miễn phí trước 5 ngày nhận phòng",
-    ],
-    cancellation: "Hủy phòng miễn phí trước 5 ngày",
-  },
-  {
-    id: "combo_fun",
-    name: "Gói Tinh Hoa (Ăn Sáng + Vé Vui Chơi VinWonders / Tour Đảo)",
-    badge: "Khuyên dùng cho gia đình",
-    badgeColor: "bg-amber-100 text-amber-800 border-amber-200",
-    multiplier: 1.28,
-    perks: [
-      "Bao gồm toàn bộ quyền lợi Gói Tiêu Chuẩn",
-      "Tặng 02 vé vui chơi không giới hạn VinWonders & Safari hoặc Tour 4 đảo cano",
-      "Miễn phí xe điện VinBus đưa đón nội khu 24/7",
-      "Ưu tiên làm thủ tục nhận phòng nhanh tại sảnh VIP",
-    ],
-    cancellation: "Hủy phòng miễn phí trước 7 ngày",
-  },
-  {
-    id: "vip_full_board",
-    name: "Gói Thư Thái Trọn Vẹn (Ăn 3 Bữa Full Board + Xe Đón Tiễn Sân Bay)",
-    badge: "Trọn gói Thượng hạng",
-    badgeColor: "bg-purple-100 text-purple-800 border-purple-200",
-    multiplier: 1.58,
-    perks: [
-      "Trọn gói 3 bữa ăn mỗi ngày (Sáng buffet, Trưa & Tối thực đơn hải sản cao cấp)",
-      "Đón & tiễn Sân bay Quốc tế Phú Quốc bằng xe riêng 7 chỗ sang trọng",
-      "Tặng 01 liệu trình massage thư giãn 60 phút tại Spa cao cấp",
-      "Ưu tiên nhận phòng sớm / trả phòng muộn đến 14:00",
-    ],
-    cancellation: "Hủy linh hoạt trước 3 ngày",
-  },
-]
-
 function renderLandmarkIcon(icon: LandmarkItem["icon"]) {
   switch (icon) {
     case "plane":
@@ -210,6 +166,7 @@ export function ServiceDetailPage({
   onNavigate,
 }: ServiceDetailPageProps) {
   // Keep a neutral shape while an item is loaded from its catalog ID.
+  const submitBooking = useBookingSubmission()
   const fallbackEmptyItem = React.useMemo(() => ({
     id: "",
     title: "",
@@ -284,7 +241,6 @@ export function ServiceDetailPage({
   const [galleryModalOpen, setGalleryModalOpen] = React.useState(false)
   const [currentGalleryIndex, setCurrentGalleryIndex] = React.useState(0)
   const [selectedVariantIndex, setSelectedVariantIndex] = React.useState(0)
-  const [selectedRatePlanId, setSelectedRatePlanId] = React.useState<string>("standard")
   const [galleryCategory, setGalleryCategory] = React.useState<string>("all")
 
   // Booking calculations & dates
@@ -326,6 +282,7 @@ export function ServiceDetailPage({
   // Booking Modal
   const [bookingModalOpen, setBookingModalOpen] = React.useState(false)
   const [bookingSuccess, setBookingSuccess] = React.useState(false)
+  const [confirmedAmount, setConfirmedAmount] = React.useState<number | null>(null)
   const [bookingCode, setBookingCode] = React.useState("")
   const [customerName, setCustomerName] = React.useState("")
   const [customerPhone, setCustomerPhone] = React.useState("")
@@ -376,43 +333,10 @@ export function ServiceDetailPage({
     }
   }, [checkInDate, checkOutDate])
 
-  // Resolve active rate plan
-  const currentRatePlan = React.useMemo<RatePlanItem>(() => {
-    return DEFAULT_RATE_PLANS.find((p) => p.id === selectedRatePlanId) ?? DEFAULT_RATE_PLANS[0]!
-  }, [selectedRatePlanId])
-
-  // Child Surcharges (0-3: 0đ, 4-11: 250k/đêm buffet, 12+: 550k/đêm extra bed)
-  const childSurcharges = React.useMemo(() => {
-    if (type !== "stay" || childAges.length === 0) {
-      return { total: 0, items: [] as { label: string; amount: number }[] }
-    }
-    let total = 0
-    const items: { label: string; amount: number }[] = []
-    childAges.forEach((age, idx) => {
-      if (age >= 12) {
-        const fee = 550000 * numberOfNights
-        total += fee
-        items.push({
-          label: `Bé #${idx + 1} (${age} tuổi - phụ thu giường phụ & ăn sáng)`,
-          amount: fee,
-        })
-      } else if (age >= 4) {
-        const fee = 250000 * numberOfNights
-        total += fee
-        items.push({
-          label: `Bé #${idx + 1} (${age} tuổi - phụ thu buffet sáng)`,
-          amount: fee,
-        })
-      } else {
-        items.push({
-          label: `Bé #${idx + 1} (${age} tuổi - miễn phí nôi & buffet)`,
-          amount: 0,
-        })
-      }
-    })
-    return { total, items }
-  }, [childAges, numberOfNights, type])
-
+  const currentRatePlan: RatePlanItem = {
+    id: "standard", name: "Giá lưu trú của cơ sở", badge: "", badgeColor: "", multiplier: 1,
+    perks: [], cancellation: activeItem.cancellationPolicy || activeItem.attributes?.cancellationPolicy || "Liên hệ cơ sở để xác nhận điều kiện hủy.",
+  }
   const totalGuests = adultCount + childCount
 
   // Unit price extraction
@@ -438,15 +362,133 @@ export function ServiceDetailPage({
   const currentMultiplier = (roomVariants[selectedVariantIndex]?.multiplier || 1) * (type === "stay" ? (currentRatePlan?.multiplier || 1) : 1)
   const adjustedUnitPrice = Math.round(baseUnitPrice * currentMultiplier)
 
-  // Calculations
-  const unitsCount = type === "stay" ? numberOfNights : type === "experience" ? totalGuests : 1
-  const subtotal = adjustedUnitPrice * unitsCount
-  const totalAmount = subtotal + (type === "stay" ? childSurcharges.total : 0)
+  // Calculations & Promo
+  const supplyBooking = type === "stay" || type === "transport"
+  const byTrip = type === "transport" && !/ngày|day/i.test(activeItem.priceUnit || activeItem.unit || "ngày")
+  const endDate = byTrip ? checkInDate : checkOutDate
+  const unitsCount = type === "stay" || (type === "transport" && !byTrip) ? numberOfNights : type === "experience" ? totalGuests : 1
+  const quoteKey = new URLSearchParams({ kind: type, id: activeItem.id || "", start: checkInDate, end: endDate, guests: String(totalGuests) }).toString()
+  const [quote, setQuote] = React.useState<{ key: string; amount?: number; error?: string } | null>(null)
+  const [quoteRevision, setQuoteRevision] = React.useState(0)
+  React.useEffect(() => {
+    if (!supplyBooking || !activeItem.id || endDate < checkInDate) return
+    const controller = new AbortController()
+    fetch(`/api/stayea/bookings/availability?${quoteKey}`, { signal: controller.signal, cache: "no-store" })
+      .then(async response => {
+        const body = await response.json()
+        if (!response.ok) throw new Error(body.detail || body.message || "Không thể kiểm tra lịch.")
+        setQuote({ key: quoteKey, amount: body.amount })
+      }).catch(error => {
+        if (!controller.signal.aborted) setQuote({ key: quoteKey, error: error.message })
+      })
+    return () => controller.abort()
+  }, [quoteKey, supplyBooking, quoteRevision, activeItem.id, endDate, checkInDate])
+  const liveAmount = quote?.key === quoteKey ? quote.amount : undefined
+  const waitingForSupply = supplyBooking && liveAmount === undefined
+  const subtotal = liveAmount ?? adjustedUnitPrice * unitsCount
+  const totalAmount = subtotal
+
+  const [voucherCodeInput, setVoucherCodeInput] = React.useState("")
+  const [referralCodeInput, setReferralCodeInput] = React.useState("")
+  const [appliedReferral, setAppliedReferral] = React.useState<{
+    referralCode: string
+    discountPercent: number
+    maxDiscountVnd: number
+  } | null>(null)
+  const [airportTransferAddon, setAirportTransferAddon] = React.useState<"sedan_4" | "suv_7" | null>(null)
+  const [appliedPromo, setAppliedPromo] = React.useState<{
+    code: string
+    discountAmount: number
+    finalAmount: number
+    title?: string
+  } | null>(null)
+  const [promoError, setPromoError] = React.useState<string | null>(null)
+  const [isCheckingPromo, setIsCheckingPromo] = React.useState(false)
+  const [paymentSession, setPaymentSession] = React.useState<{
+    qrCodeUrl?: string
+    transactionRef?: string
+    amount?: number
+    paymentInstructions?: {
+      bankName?: string
+      accountNumber?: string
+      accountName?: string
+      transferContent?: string
+    }
+  } | null>(null)
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      const savedRef = window.localStorage.getItem("stayea_ref_code")
+      if (savedRef) {
+        setReferralCodeInput(savedRef)
+        stayeaApi.validateReferralCode(savedRef).then((res) => {
+          if (res?.isValid && res.referralCode) {
+            setAppliedReferral({
+              referralCode: res.referralCode,
+              discountPercent: res.discountPercent ?? 5,
+              maxDiscountVnd: res.maxDiscountVnd ?? 150_000,
+            })
+          }
+        }).catch(() => {})
+      }
+    } catch {}
+  }, [])
+
+  const addonPrice =
+    (type === "stay" || type === "package") && airportTransferAddon === "sedan_4"
+      ? 220_000
+      : (type === "stay" || type === "package") && airportTransferAddon === "suv_7"
+        ? 280_000
+        : 0
+
+  const subtotalWithAddon = totalAmount + addonPrice
+  const referralDiscountAmount = appliedReferral
+    ? Math.min(Math.round((subtotalWithAddon * appliedReferral.discountPercent) / 100), appliedReferral.maxDiscountVnd)
+    : 0
+
+  const payableAmount =
+    Math.max(0, (appliedPromo ? Math.max(0, appliedPromo.finalAmount) : totalAmount) + addonPrice - referralDiscountAmount)
+
+  const handleApplyPromoCode = async () => {
+    const code = voucherCodeInput.trim().toUpperCase()
+    if (!code) {
+      setAppliedPromo(null)
+      setPromoError(null)
+      return
+    }
+    setIsCheckingPromo(true)
+    setPromoError(null)
+    try {
+      const res = await stayeaApi.validatePromo(code, totalAmount, type)
+      if (res?.isValid) {
+        const discountAmount = Number(res.discountAmount || 0)
+        const finalAmount =
+          res.finalAmount !== undefined ? Number(res.finalAmount) : Math.max(0, totalAmount - discountAmount)
+        setAppliedPromo({
+          code,
+          discountAmount,
+          finalAmount,
+          title: res.promotion?.title,
+        })
+      } else {
+        setAppliedPromo(null)
+        setPromoError(res?.message || "Mã ưu đãi không hợp lệ hoặc chưa đủ điều kiện.")
+      }
+    } catch {
+      setAppliedPromo(null)
+      setPromoError("Không thể kiểm tra mã ưu đãi lúc này.")
+    } finally {
+      setIsCheckingPromo(false)
+    }
+  }
 
   // Handle open booking modal
   const handleOpenBooking = () => {
+    setConfirmedAmount(null)
     setBookingCode("")
     setBookingSuccess(false)
+    setPaymentSession(null)
     setBookingModalOpen(true)
   }
 
@@ -457,26 +499,31 @@ export function ServiceDetailPage({
     e.preventDefault()
     setIsSubmittingBooking(true)
     try {
-      const result = await stayeaApi.createBooking({
+      const result = await submitBooking({
         bookingType: type,
         title: activeItem.title,
         destination: activeItem.location || activeItem.area || "Phú Quốc",
         startDate: checkInDate,
-        endDate: checkOutDate,
+        endDate,
         guestCount: totalGuests,
-        totalAmount: totalAmount,
+        totalAmount: payableAmount,
+        voucherCode: appliedPromo?.code || undefined,
         paymentMethod: paymentMethod,
         details: {
           stayId: type === "stay" ? activeItem.id : undefined,
           experienceId: type === "experience" ? activeItem.id : undefined,
           packageId: type === "package" ? activeItem.id : undefined,
+          referralCode: appliedReferral?.referralCode || referralCodeInput.trim() || undefined,
+          airportTransferAddon:
+            type === "stay" || type === "package" ? airportTransferAddon : null,
           roomType: roomVariants[selectedVariantIndex]?.name,
           ratePlan: currentRatePlan?.name,
           ratePlanId: currentRatePlan?.id,
           adultCount,
           childCount,
           childAges,
-          childSurcharges: childSurcharges.total,
+          expectedBaseAmount: liveAmount,
+          serviceId: type === "transport" ? activeItem.id : undefined,
           nightCount: numberOfNights,
           metadata: { catalogItemId: activeItem.id, serviceType: type },
           contactInfo: {
@@ -489,10 +536,25 @@ export function ServiceDetailPage({
       })
 
       if (result.success) {
+        setConfirmedAmount(result.totalAmount)
         setBookingCode(result.bookingCode)
         setBookingSuccessMessage(result.message || "Đặt dịch vụ thành công!")
+        if (result.transfer) setPaymentSession(result.transfer)
+        else if (result.totalAmount > 0 && result.id && paymentMethod !== "checkin") {
+          try {
+            const gatewayProvider = paymentMethod === "card" ? "credit_card" : (paymentMethod as any)
+            const session = await stayeaApi.initiatePayment({
+              bookingId: result.id,
+              gatewayProvider,
+            })
+            if (session) setPaymentSession(session)
+          } catch {
+            // fallback gracefully to server booking code display
+          }
+        }
         setBookingSuccess(true)
       } else {
+        setQuoteRevision(n => n + 1)
         alert(result.message || "Không thể khởi tạo đặt chỗ. Vui lòng thử lại.")
       }
     } catch (err: any) {
@@ -776,101 +838,6 @@ export function ServiceDetailPage({
               </div>
             </div>
 
-            {/* E1. Rate Plans Section (Hệ thống Gói Giá & Ưu Đãi Độc Quyền Kiểu iVIVU) */}
-            {type === "stay" && (
-              <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 border-b border-slate-100 pb-3">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
-                      <Sparkles className="w-4 h-4 text-amber-500" />
-                      <span>Hệ thống Gói Giá & Đặc Quyền STAYEA</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      Lựa chọn gói dịch vụ tối ưu quyền lợi và linh hoạt theo lịch trình kỳ nghỉ của bạn
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200 self-start sm:self-auto">
-                    Cam kết bảo đảm giá tốt
-                  </span>
-                </div>
-
-                <div className="space-y-3.5">
-                  {DEFAULT_RATE_PLANS.map((plan) => {
-                    const isSelected = selectedRatePlanId === plan.id
-                    const planUnitPrice = Math.round(baseUnitPrice * plan.multiplier)
-                    return (
-                      <div
-                        key={plan.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setSelectedRatePlanId(plan.id)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") setSelectedRatePlanId(plan.id)
-                        }}
-                        className={`p-4 sm:p-5 rounded-2xl border text-left cursor-pointer transition-all ${
-                          isSelected
-                            ? "border-[#0c3b40] bg-emerald-50/20 ring-2 ring-[#0c3b40]/20 shadow-sm"
-                            : "border-slate-200 hover:border-slate-300 bg-white"
-                        }`}
-                      >
-                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                          <div className="flex items-start gap-3">
-                            <div
-                              className={`w-5 h-5 rounded-full border mt-0.5 flex items-center justify-center shrink-0 ${
-                                isSelected
-                                  ? "border-[#0c3b40] bg-[#0c3b40] text-white"
-                                  : "border-slate-300"
-                              }`}
-                            >
-                              {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                            </div>
-                            <div className="space-y-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="font-bold text-xs sm:text-sm text-slate-900">
-                                  {plan.name}
-                                </h3>
-                                <span
-                                  className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${plan.badgeColor}`}
-                                >
-                                  {plan.badge}
-                                </span>
-                              </div>
-
-                              <ul className="space-y-1.5 text-xs text-slate-600">
-                                {plan.perks.map((perk, pIdx) => (
-                                  <li key={pIdx} className="flex items-start gap-2">
-                                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                                    <span>{perk}</span>
-                                  </li>
-                                ))}
-                              </ul>
-
-                              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 pt-1">
-                                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                                <span>{plan.cancellation}</span>
-                              </div>
-                            </div>
-                          </div>
-
-                          <div className="text-right sm:shrink-0 pl-8 sm:pl-0 border-t sm:border-t-0 pt-2 sm:pt-0">
-                            <div className="text-xs text-slate-400">Giá theo gói / đêm</div>
-                            <div className="font-extrabold text-base sm:text-lg text-[#0c3b40]">
-                              {formatCurrency(planUnitPrice)}
-                            </div>
-                            {plan.multiplier > 1.0 && (
-                              <div className="text-[10px] text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md inline-block mt-0.5 font-medium">
-                                Tiết kiệm 20% so với mua lẻ
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            )}
-
             {/* E2. Vị trí & Khoảng cách Danh thắng Phú Quốc (iVIVU Benchmark) */}
             <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-4">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -1014,6 +981,7 @@ export function ServiceDetailPage({
                 </div>
               </div>
 
+              {waitingForSupply && <p role="status" className="text-sm">{quote?.key === quoteKey && quote.error ? quote.error : "Đang kiểm tra giá và lịch trống…"}</p>}
               {/* Date & Guest Pickers */}
               <div className="space-y-3">
                 <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
@@ -1022,7 +990,7 @@ export function ServiceDetailPage({
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="text-[10px] text-slate-400 block mb-0.5">Nhận phòng</label>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">{type === "transport" ? "Ngày nhận xe" : "Nhận phòng"}</label>
                       <input
                         type="date"
                         min={new Date().toISOString().slice(0, 10)}
@@ -1032,11 +1000,12 @@ export function ServiceDetailPage({
                       />
                     </div>
                     <div>
-                      <label className="text-[10px] text-slate-400 block mb-0.5">Trả phòng</label>
+                      <label className="text-[10px] text-slate-400 block mb-0.5">{type === "transport" ? "Ngày trả xe" : "Trả phòng"}</label>
                       <input
                         type="date"
                         min={checkInDate}
-                        value={checkOutDate}
+                        disabled={byTrip}
+                        value={endDate}
                         onChange={(e) => setCheckOutDate(e.target.value)}
                         className="w-full text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
                       />
@@ -1150,24 +1119,13 @@ export function ServiceDetailPage({
               <div className="space-y-2 pt-2 border-t border-slate-100 text-xs">
                 <div className="flex justify-between text-slate-600">
                   <span>
-                    {formatCurrency(adjustedUnitPrice)} × {unitsCount} {type === "stay" ? "đêm" : "khách"}
+                    {supplyBooking ? "Giá theo lịch đã chọn" : formatCurrency(adjustedUnitPrice) + " × " + unitsCount}
                   </span>
                   <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
                 </div>
 
                 {/* Itemized child surcharges */}
-                {type === "stay" && childSurcharges.items.length > 0 && (
-                  <div className="space-y-1.5 pt-1.5 border-t border-slate-100">
-                    {childSurcharges.items.map((item, idx) => (
-                      <div key={idx} className="flex justify-between text-xs text-slate-600">
-                        <span className="text-[11px]">{item.label}</span>
-                        <span className="font-medium text-slate-800">
-                          {item.amount > 0 ? `+${formatCurrency(item.amount)}` : "Miễn phí"}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+
 
                 <div className="flex justify-between items-baseline pt-3 border-t border-slate-200 text-slate-900">
                   <div>
@@ -1186,11 +1144,12 @@ export function ServiceDetailPage({
               <div className="space-y-2.5 pt-2">
                 <button
                   type="button"
+                  disabled={waitingForSupply}
                   onClick={handleOpenBooking}
                   className="w-full py-3.5 px-4 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white font-bold text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span>Đặt ngay kỳ nghỉ này</span>
+                  <span>{type === "transport" ? "Đặt xe" : type === "stay" ? "Đặt chỗ nghỉ" : "Đặt dịch vụ"}</span>
                 </button>
               </div>
 
@@ -1415,7 +1374,7 @@ export function ServiceDetailPage({
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
                 <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
-                  Đặt chỗ thành công!
+                  Đã ghi nhận yêu cầu đặt chỗ
                 </h2>
                 <p className="text-xs sm:text-sm text-slate-600 leading-relaxed max-w-sm mx-auto">
                   {bookingSuccessMessage || `Yêu cầu đặt dịch vụ ${activeItem.title} đã được ghi nhận.`}
@@ -1423,13 +1382,13 @@ export function ServiceDetailPage({
 
                 <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-left space-y-2 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Mã đặt phòng:</span>
+                    <span className="text-slate-400">Mã đặt chỗ:</span>
                     <span className="font-mono font-bold text-slate-900">{bookingCode}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Gói dịch vụ:</span>
                     <span className="font-semibold text-slate-900">
-                      {type === "stay" ? currentRatePlan.name : roomVariants[selectedVariantIndex]?.name}
+                      {type === "stay" ? currentRatePlan.name : activeItem.title}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1439,7 +1398,7 @@ export function ServiceDetailPage({
                   <div className="flex justify-between">
                     <span className="text-slate-400">Thời gian:</span>
                     <span className="font-semibold text-slate-900">
-                      {checkInDate} đến {checkOutDate} ({numberOfNights} đêm)
+                      {checkInDate}{endDate !== checkInDate && ` đến ${endDate}`} ({byTrip ? "1 chuyến" : `${numberOfNights} ${type === "stay" ? "đêm" : "ngày"}`})
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1450,7 +1409,9 @@ export function ServiceDetailPage({
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Tổng thanh toán:</span>
-                    <span className="font-extrabold text-[#0c3b40]">{formatCurrency(totalAmount)}</span>
+                    <span className="font-extrabold text-[#0c3b40]">
+                      {formatCurrency(confirmedAmount ?? paymentSession?.amount ?? payableAmount)}
+                    </span>
                   </div>
                   {customerNotes && (
                     <div className="flex justify-between items-start pt-1.5 border-t border-slate-200/60">
@@ -1460,15 +1421,15 @@ export function ServiceDetailPage({
                   )}
                 </div>
 
-                {paymentMethod === "checkin" ? (
+                {confirmedAmount === 0 ? <p>Đơn đã được thanh toán đầy đủ bằng ưu đãi.</p> : paymentMethod === "checkin" ? (
                   <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 text-left space-y-3">
                     <div className="flex items-center gap-2.5 text-xs text-amber-950 font-bold px-1">
                       <div className="w-8 h-8 rounded-xl bg-amber-100 flex items-center justify-center text-amber-800 shrink-0">
                         <FileCheck className="w-4 h-4" />
                       </div>
                       <div>
-                        <span className="block text-amber-950 font-bold text-sm">Thanh toán khi nhận phòng (Check-in)</span>
-                        <span className="text-[11px] font-normal text-amber-800">Thanh toán trực tiếp bằng Tiền mặt hoặc Quẹt thẻ tại quầy tiếp đón</span>
+                        <span className="block text-amber-950 font-bold text-sm">Thanh toán trực tiếp với đối tác</span>
+                        <span className="text-[11px] font-normal text-amber-800">Đối tác sẽ xác nhận địa điểm và hình thức thu tiền.</span>
                       </div>
                     </div>
 
@@ -1476,16 +1437,18 @@ export function ServiceDetailPage({
                       <div className="flex justify-between items-center pb-2 border-b border-slate-100">
                         <span className="text-slate-500">Hình thức thanh toán:</span>
                         <span className="font-bold text-amber-900 bg-amber-100/80 px-2 py-0.5 rounded-md text-[11px]">
-                          💵 Trực tiếp tại quầy lễ tân
+                          Trực tiếp với đối tác
                         </span>
                       </div>
                       <div className="flex justify-between items-center">
-                        <span className="text-slate-500">Thời gian nhận phòng dự kiến:</span>
-                        <span className="font-semibold text-slate-900">{checkInDate} (từ 14:00)</span>
+                        <span className="text-slate-500">Ngày bắt đầu dự kiến:</span>
+                        <span className="font-semibold text-slate-900">{checkInDate}</span>
                       </div>
                       <div className="flex justify-between items-center">
                         <span className="text-slate-500">Số tiền cần thanh toán:</span>
-                        <span className="font-extrabold text-emerald-800 text-xs">{formatCurrency(totalAmount)}</span>
+                        <span className="font-extrabold text-emerald-800 text-xs">
+                          {formatCurrency(confirmedAmount ?? paymentSession?.amount ?? payableAmount)}
+                        </span>
                       </div>
                       {customerNotes && (
                         <div className="pt-2 border-t border-slate-100">
@@ -1496,24 +1459,22 @@ export function ServiceDetailPage({
                     </div>
 
                     <p className="text-[11px] text-amber-950/80 leading-relaxed px-1">
-                      💡 <strong>Lưu ý:</strong> Vui lòng giữ mã đặt phòng <span className="font-mono font-bold text-slate-900">#{bookingCode}</span> để đối soát với nhân viên lễ tân khi nhận phòng. Đơn đặt phòng đã được hệ thống gửi ngay tới đối tác STAYEA.
+                      Vui lòng giữ mã <span className="font-mono font-bold text-slate-900">{bookingCode}</span> để tra cứu đơn và xuất trình khi nhận dịch vụ.
                     </p>
                   </div>
                 ) : (
-                  /* Dynamic VietQR Payment Card (SEC-004 & SePay Integration) */
+                  paymentSession?.qrCodeUrl ?
                   <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-center space-y-3">
                     <div className="flex items-center justify-between text-xs text-emerald-900 font-semibold px-1">
                       <span>Quét mã VietQR chuyển khoản</span>
                       <span className="text-[11px] bg-emerald-200/80 text-emerald-800 px-2 py-0.5 rounded-full font-mono font-bold">
-                        Giữ phòng 15 phút
+                        Giữ chỗ 15 phút
                       </span>
                     </div>
 
                     <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-sm inline-block mx-auto">
                       <img
-                        src={`https://img.vietqr.io/image/MB-292222288888-compact2.png?amount=${totalAmount}&addInfo=${encodeURIComponent(
-                          `STAYEA ${bookingCode}`
-                        )}&accountName=${encodeURIComponent("CTY TNHH TOP CN VA NOI DUNG SO")}`}
+                        src={paymentSession?.qrCodeUrl}
                         alt="VietQR thanh toán đặt chỗ STAYEA"
                         className="w-48 h-auto mx-auto object-contain rounded-lg"
                       />
@@ -1522,26 +1483,34 @@ export function ServiceDetailPage({
                     <div className="text-[11px] text-slate-600 space-y-1 text-left bg-white/80 p-3 rounded-xl border border-emerald-100 font-mono">
                       <div className="flex justify-between">
                         <span className="text-slate-400">Ngân hàng:</span>
-                        <span className="font-bold text-slate-800">MB Bank (Quân Đội)</span>
+                        <span className="font-bold text-slate-800">
+                          {paymentSession?.paymentInstructions?.bankName || "—"}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">Số tài khoản:</span>
-                        <span className="font-bold text-slate-800 font-mono">292222288888</span>
+                        <span className="font-bold text-slate-800 font-mono">
+                          {paymentSession?.paymentInstructions?.accountNumber || "—"}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">Chủ tài khoản:</span>
-                        <span className="font-bold text-slate-800">CTY TNHH TOP CN VA NOI DUNG SO</span>
+                        <span className="font-bold text-slate-800">
+                          {paymentSession?.paymentInstructions?.accountName || "—"}
+                        </span>
                       </div>
                       <div className="flex justify-between">
                         <span className="text-slate-400">Nội dung CK:</span>
-                        <span className="font-bold text-emerald-700 font-mono">STAYEA {bookingCode}</span>
+                        <span className="font-bold text-emerald-700 font-mono">
+                          {paymentSession?.paymentInstructions?.transferContent || `STAYEA ${bookingCode}`}
+                        </span>
                       </div>
                     </div>
                     <p className="text-[10px] text-slate-500 italic">
                       * Hệ thống tự động xác nhận đơn ngay khi nhận được thông báo chuyển khoản thành công từ SePay.
                     </p>
                   </div>
-                )}
+                : <p>Chưa có hướng dẫn chuyển khoản. Vui lòng liên hệ hỗ trợ với mã đặt dịch vụ.</p>)}
 
                 <div className="pt-2 flex flex-col sm:flex-row gap-2">
                   <button
@@ -1584,7 +1553,7 @@ export function ServiceDetailPage({
                   <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 flex items-center justify-between text-xs">
                     <div>
                       <div className="font-bold text-slate-900">
-                        {type === "stay" ? currentRatePlan.name : roomVariants[selectedVariantIndex]?.name}
+                        {type === "stay" ? currentRatePlan.name : activeItem.title}
                       </div>
                       <div className="text-slate-500 mt-0.5">
                         {checkInDate} → {checkOutDate} · {adultCount} lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
@@ -1654,6 +1623,141 @@ export function ServiceDetailPage({
                     </div>
                   </div>
 
+                  {/* Airport Transfer Cross-Sell Add-on (vnego/taxinoibai bundle) */}
+                  {(type === "stay" || type === "package") && (
+                    <div className="space-y-2 pt-2 border-t border-slate-100">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-semibold text-slate-700">
+                          Đặt kèm xe đón Sân bay PQC (Giá ưu đãi)
+                        </label>
+                        <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                          Tiết kiệm đến 15%
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() => setAirportTransferAddon(null)}
+                          className={`p-2 rounded-xl border text-left transition-all ${
+                            airportTransferAddon === null
+                              ? "border-[#0c3b40] bg-[#0c3b40]/5 font-bold text-[#0c3b40]"
+                              : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="font-semibold">Không cần</div>
+                          <div className="text-[10px] text-slate-400">Tự di chuyển</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAirportTransferAddon("sedan_4")}
+                          className={`p-2 rounded-xl border text-left transition-all ${
+                            airportTransferAddon === "sedan_4"
+                              ? "border-[#0c3b40] bg-[#0c3b40]/5 font-bold text-[#0c3b40]"
+                              : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="font-bold">Sedan 4 chỗ</div>
+                          <div className="text-[10px] text-emerald-700 font-semibold">+220.000 đ</div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAirportTransferAddon("suv_7")}
+                          className={`p-2 rounded-xl border text-left transition-all ${
+                            airportTransferAddon === "suv_7"
+                              ? "border-[#0c3b40] bg-[#0c3b40]/5 font-bold text-[#0c3b40]"
+                              : "border-slate-200 text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          <div className="font-bold">SUV 7 chỗ</div>
+                          <div className="text-[10px] text-emerald-700 font-semibold">+280.000 đ</div>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Promo / Voucher Code Input */}
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Mã ưu đãi / Voucher STAYEA
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={voucherCodeInput}
+                        onChange={(e) => setVoucherCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Nhập mã (VD: STAYEA10, PHUQUOC500)..."
+                        className="flex-1 text-xs text-slate-900 border border-slate-200 rounded-xl px-3 py-2 font-mono uppercase focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromoCode}
+                        disabled={isCheckingPromo}
+                        className="px-3.5 py-2 rounded-xl border border-[#0c3b40] text-[#0c3b40] hover:bg-[#0c3b40]/5 text-xs font-bold transition-colors disabled:opacity-60"
+                      >
+                        {isCheckingPromo ? "Đang kiểm..." : "Áp dụng"}
+                      </button>
+                    </div>
+                    {promoError && (
+                      <p className="text-[11px] text-rose-600 font-medium">{promoError}</p>
+                    )}
+                    {appliedPromo && (
+                      <div className="flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        <span>
+                          Đã áp dụng mã <strong className="font-mono">{appliedPromo.code}</strong>
+                        </span>
+                        <span className="font-bold">-{formatCurrency(appliedPromo.discountAmount)}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Referral / CTV Code Input */}
+                  <div className="space-y-1.5 pt-2 border-t border-slate-100">
+                    <label className="block text-xs font-semibold text-slate-700">
+                      Mã giới thiệu CTV / Bạn bè (Giảm 5%, tối đa 150.000đ)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={referralCodeInput}
+                        onChange={(e) => setReferralCodeInput(e.target.value.toUpperCase())}
+                        placeholder="Nhập mã thẻ Stayea Club (VD: STY-1234-VIP)"
+                        className="flex-1 text-xs text-slate-900 border border-slate-200 rounded-xl px-3 py-2 font-mono uppercase focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const code = referralCodeInput.trim().toUpperCase()
+                          if (!code) {
+                            setAppliedReferral(null)
+                            return
+                          }
+                          const res = await stayeaApi.validateReferralCode(code)
+                          if (res?.isValid && res.referralCode) {
+                            setAppliedReferral({
+                              referralCode: res.referralCode,
+                              discountPercent: res.discountPercent ?? 5,
+                              maxDiscountVnd: res.maxDiscountVnd ?? 150_000,
+                            })
+                          } else {
+                            setAppliedReferral(null)
+                            alert(res?.message || "Mã giới thiệu không hợp lệ.")
+                          }
+                        }}
+                        className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-colors"
+                      >
+                        Kiểm tra
+                      </button>
+                    </div>
+                    {appliedReferral && referralDiscountAmount > 0 && (
+                      <div className="flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-2.5 py-1.5">
+                        <span>
+                          Đã áp dụng mã giới thiệu <strong className="font-mono">{appliedReferral.referralCode}</strong>
+                        </span>
+                        <span className="font-bold">-{formatCurrency(referralDiscountAmount)}</span>
+                      </div>
+                    )}
+                  </div>
+
                   {/* Payment Method Selector */}
                   <div className="space-y-2 pt-2 border-t border-slate-100">
                     <label className="block text-xs font-semibold text-slate-700">
@@ -1673,7 +1777,8 @@ export function ServiceDetailPage({
                       >
                         Chuyển khoản VietQR 24/7
                       </div>
-                      <div
+                      {!supplyBooking && <>
+<div
                         role="button"
                         tabIndex={0}
                         onClick={() => setPaymentMethod("card")}
@@ -1699,7 +1804,8 @@ export function ServiceDetailPage({
                       >
                         Ví MoMo / ZaloPay
                       </div>
-                      <div
+                       </>}
+                    <div
                         role="button"
                         tabIndex={0}
                         onClick={() => setPaymentMethod("checkin")}
@@ -1710,7 +1816,7 @@ export function ServiceDetailPage({
                             : "border-slate-200 text-slate-700 hover:bg-slate-50"
                         }`}
                       >
-                        Thanh toán khi nhận phòng
+                        {type === "transport" ? "Thanh toán khi nhận xe" : type === "stay" ? "Thanh toán khi nhận phòng" : "Thanh toán với đối tác"}
                       </div>
                     </div>
                   </div>
@@ -1719,11 +1825,11 @@ export function ServiceDetailPage({
                 <div className="p-5 border-t border-slate-100 flex items-center justify-between">
                   <div>
                     <div className="text-[10px] text-slate-400">Tổng thanh toán:</div>
-                    <div className="text-base font-extrabold text-[#0c3b40]">{formatCurrency(totalAmount)}</div>
+                    <div className="text-base font-extrabold text-[#0c3b40]">{formatCurrency(payableAmount)}</div>
                   </div>
                   <button
                     type="submit"
-                    disabled={isSubmittingBooking}
+                    disabled={isSubmittingBooking || waitingForSupply}
                     className="py-3 px-6 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white font-bold text-xs shadow-md transition-all active:scale-95 disabled:opacity-75 flex items-center gap-2"
                   >
                     {isSubmittingBooking && <Clock className="w-3.5 h-3.5 animate-spin" />}

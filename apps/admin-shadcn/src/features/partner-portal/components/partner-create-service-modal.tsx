@@ -297,14 +297,14 @@ export function PartnerCreateServiceModal({
         ? {
           bedrooms,
           maxGuests,
-          amenities: ["Hồ bơi riêng", "Bếp nấu gia đình", "Wifi cáp quang"],
+          amenities: serviceToEdit?.attributes?.amenities ?? [],
         }
         : businessType === "transport"
           ? {
             vehicleType,
             transmission,
             hasDriver,
-            amenities: ["Giao nhận xe sân bay", "Bảo hiểm 2 chiều", "Camera hành trình"],
+            amenities: serviceToEdit?.attributes?.amenities ?? [],
           }
           : {
             duration,

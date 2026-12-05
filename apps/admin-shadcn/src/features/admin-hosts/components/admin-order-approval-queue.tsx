@@ -82,26 +82,27 @@ export function AdminOrderApprovalQueue({
         orderId,
         "Admin đã kiểm tra cọc và duyệt điều phối đơn tới đối tác."
       )
-    } catch {
-      // optimistic
-    }
-
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: "sent_to_partner",
-              adminNotes:
-                o.adminNotes ||
-                "Admin đã kiểm tra thông tin cọc và duyệt điều phối đơn tới đối tác.",
-            }
-          : o
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                status: "sent_to_partner",
+                adminNotes:
+                  o.adminNotes ||
+                  "Admin đã kiểm tra thông tin cọc và duyệt điều phối đơn tới đối tác.",
+              }
+            : o
+        )
       )
-    )
-    toast.success("Đã phê duyệt & điều phối đơn thành công!", {
-      description: "Đơn hàng đã được chuyển sang Cổng Đối tác để nhà xe/chủ homestay bấm xác nhận đón khách.",
-    })
+      toast.success("Đã phê duyệt & điều phối đơn thành công!", {
+        description: "Đơn hàng đã được chuyển sang Cổng Đối tác để nhà xe/chủ homestay bấm xác nhận đón khách.",
+      })
+    } catch (err: any) {
+      toast.error("Phê duyệt đơn thất bại", {
+        description: err?.message || "Vui lòng kiểm tra quyền quản trị hoặc thử lại sau.",
+      })
+    }
   }
 
   const handleRejectOrder = async (orderId: string) => {
@@ -110,21 +111,23 @@ export function AdminOrderApprovalQueue({
         orderId,
         "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
       )
-    } catch {
-      // optimistic
-    }
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              status: "cancelled",
-              adminNotes: "Admin đã từ chối duyệt đơn do không đủ điều kiện.",
-            }
-          : o
+      setOrders((prev) =>
+        prev.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                status: "cancelled",
+                adminNotes: "Admin đã từ chối duyệt đơn do không đủ điều kiện.",
+              }
+            : o
+        )
       )
-    )
-    toast.error("Đã hủy đơn hàng và lưu trạng thái vào hệ thống.")
+      toast.error("Đã hủy đơn hàng và lưu trạng thái vào hệ thống.")
+    } catch (err: any) {
+      toast.error("Từ chối đơn thất bại", {
+        description: err?.message || "Vui lòng thử lại sau.",
+      })
+    }
   }
 
   const filtered = orders.filter((o) => {

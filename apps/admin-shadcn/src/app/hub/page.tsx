@@ -11,26 +11,61 @@ export default function HubPage() {
   const [isAuth, setIsAuth] = useState(false)
 
   useEffect(() => {
-    const u = getUser()
-    if (!u || !u.email) {
-      window.location.href = "/login"
-      return
-    }
+    let active = true
+    const verifyPartnerAccess = async () => {
+      const u = getUser()
+      if (!u || !u.email) {
+        window.location.href = "/login?redirectTo=/hub"
+        return
+      }
 
-    // Role Guard: Tài khoản Quản trị viên (ADMIN) không được phép dùng Cổng Đối tác
-    if (u.role === "ADMIN" || (u as any).role === "admin") {
-      clearAllAuth()
-      toast.error(
-        "Tài khoản Quản trị viên (ADMIN) không dùng cho Cổng Đối tác. Vui lòng truy cập Cổng Quản trị tại https://admin.stayea.com."
-      )
+      const roleUpper = String(u.role || "").toUpperCase()
+
+      // Role Guard: Tài khoản Quản trị viên (ADMIN) không được phép dùng Cổng Đối tác
+      if (roleUpper === "ADMIN") {
+        clearAllAuth()
+        toast.error(
+          "Tài khoản Quản trị viên (ADMIN) không dùng cho Cổng Đối tác. Vui lòng truy cập Cổng Quản trị tại https://admin.stayea.com."
+        )
+        setTimeout(() => {
+          window.location.href = "/login"
+        }, 1500)
+        return
+      }
+
+      if (roleUpper === "PARTNER") {
+        if (active) {
+          setIsAuth(true)
+          setCheckingAuth(false)
+        }
+        return
+      }
+
+      // Refresh profile in case user just registered as Partner and local cache still has USER
+      try {
+        const profile = await stayeaApi.getProfile()
+        const liveRole = String(profile?.role || "").toUpperCase()
+        if (liveRole === "PARTNER") {
+          if (active) {
+            setIsAuth(true)
+            setCheckingAuth(false)
+          }
+          return
+        }
+      } catch {
+        // ignore
+      }
+
+      toast.error("Tài khoản của bạn chưa được kích hoạt quyền Đối tác STAYEA.")
       setTimeout(() => {
-        window.location.href = "/login"
-      }, 1500)
-      return
+        window.location.href = "/partner"
+      }, 1200)
     }
 
-    setIsAuth(true)
-    setCheckingAuth(false)
+    verifyPartnerAccess()
+    return () => {
+      active = false
+    }
   }, [])
 
   const handleLogout = async () => {

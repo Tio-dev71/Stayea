@@ -81,6 +81,7 @@ export interface PackageItem {
 }
 
 export interface CreateBookingPayload {
+  requestId?: string
   bookingType: "stay" | "flight" | "experience" | "package" | "combo" | "transport"
   title: string
   destination: string
@@ -91,6 +92,7 @@ export interface CreateBookingPayload {
   voucherCode?: string
   paymentMethod?: string
   details?: {
+    expectedBaseAmount?: number
     stayId?: string
     roomType?: string
     ratePlan?: string
@@ -105,12 +107,33 @@ export interface CreateBookingPayload {
     seatClass?: string
     experienceId?: string
     packageId?: string
+    serviceId?: string
+    referralCode?: string
+    airportTransferAddon?: "sedan_4" | "suv_7" | null
+    transportQuote?: {
+      pickupZone?: string
+      dropoffZone?: string
+      vehicleType?: string
+      tripType?: "one_way" | "round_trip"
+      pickupTime?: string
+      flightNumber?: string
+    }
     contactInfo?: { fullName: string; email: string; phone: string; note?: string }
     metadata?: Record<string, unknown>
   }
 }
 
+export interface FleetVehicle {
+  verifiedAt?: string | null
+  id: string
+  plate: string
+  status: "available" | "rented" | "maintenance"
+  registrationReference: string
+  insuranceUntil: string
+}
+
 export interface BookingResult {
+  transfer?: { amount: number; qrCodeUrl: string; paymentInstructions: { bankName: string; accountNumber: string; accountName: string; transferContent: string } }
   success: boolean
   id?: string
   bookingCode: string
@@ -617,13 +640,11 @@ class StayeaApiService {
    */
   async createBooking(payload: CreateBookingPayload): Promise<BookingResult> {
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        ...this.getAuthHeader(),
-      }
-      const res = await fetch(`${this.baseUrl}/bookings`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/bookings`, {
         method: "POST",
-        headers,
+        headers: {
+          "Content-Type": "application/json",
+        },
         body: JSON.stringify(payload),
       })
       if (res.ok) {
@@ -631,11 +652,12 @@ class StayeaApiService {
         const booking = data.data || data
         return {
           success: true,
+          transfer: booking.transfer,
           id: booking.id,
           bookingCode: booking.bookingCode,
           title: booking.title || payload.title,
           status: booking.status || "confirmed",
-          totalAmount: Number(booking.finalAmount || payload.totalAmount),
+          totalAmount: Number(booking.finalAmount ?? payload.totalAmount),
           isLiveDb: true,
           message: "Đơn đặt dịch vụ đã được ghi nhận trực tiếp vào hệ thống!",
         }
@@ -752,14 +774,9 @@ class StayeaApiService {
    */
   async updateProfile(dto: { displayName?: string; bio?: string; avatarUrl?: string }): Promise<any | null> {
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-        ...this.getAuthHeader(),
-      }
-      if (!headers.Authorization) return null
-      const res = await fetch("/api/profile", {
+      const res = await this.fetchWithAuth("/api/profile", {
         method: "PATCH",
-        headers,
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(dto),
       })
       if (res.ok) {
@@ -877,9 +894,8 @@ class StayeaApiService {
    */
   async getSession(): Promise<any | null> {
     try {
-      const headers = this.getAuthHeader()
-      if (!headers.Authorization) return null
-      const res = await fetch("/api/auth/session", { headers })
+      if (!getToken()) return null
+      const res = await this.fetchWithAuth("/api/auth/session")
       if (res.ok) {
         return await res.json()
       }
@@ -894,9 +910,8 @@ class StayeaApiService {
    */
   async getUserBookings(category?: string): Promise<any[]> {
     try {
-      const headers = this.getAuthHeader()
       const query = category && category !== "all" ? `?category=${encodeURIComponent(category)}` : ""
-      const res = await fetch(`${this.baseUrl}/bookings${query}`, { headers })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/bookings${query}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -908,14 +923,46 @@ class StayeaApiService {
     return []
   }
 
+  async cancelBooking(id: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/bookings/${encodeURIComponent(id)}/cancel`, {
+        method: "PATCH",
+      })
+      const json = await res.json().catch(() => ({}))
+      if (res.ok) {
+        return { success: true }
+      }
+      return { success: false, error: json.message || "Không thể hủy đơn đặt dịch vụ" }
+    } catch {
+      return { success: false, error: "Lỗi kết nối máy chủ khi hủy đơn" }
+    }
+  }
+
+  async initiatePayment(payload: {
+    bookingId: string
+    gatewayProvider?: "vietqr" | "payos" | "vnpay" | "momo" | "credit_card"
+    returnUrl?: string
+    cancelUrl?: string
+  }): Promise<any> {
+    const res = await this.fetchWithAuth(`${this.baseUrl}/payments/initiate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(json.message || "Không thể khởi tạo phiên thanh toán")
+    }
+    return json.data || json
+  }
+
   /**
    * Get user favorites / wishlist from live NestJS API
    */
   async getUserFavorites(itemType?: string): Promise<any[]> {
     try {
-      const headers = this.getAuthHeader()
       const query = itemType ? `?itemType=${encodeURIComponent(itemType)}` : ""
-      const res = await fetch(`${this.baseUrl}/user/favorites${query}`, { headers })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/favorites${query}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -940,9 +987,9 @@ class StayeaApiService {
     rating?: number
   }): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/favorites`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/favorites`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(item),
       })
       if (res.ok) return await res.json()
@@ -957,9 +1004,8 @@ class StayeaApiService {
    */
   async removeFavorite(idOrItemId: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/favorites/${encodeURIComponent(idOrItemId)}`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/favorites/${encodeURIComponent(idOrItemId)}`, {
         method: "DELETE",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -972,9 +1018,7 @@ class StayeaApiService {
    */
   async getUserPlans(): Promise<any[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/plans`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/plans`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1000,9 +1044,9 @@ class StayeaApiService {
     note?: string
   }): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/plans`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/plans`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(plan),
       })
       if (res.ok) return await res.json()
@@ -1017,9 +1061,8 @@ class StayeaApiService {
    */
   async deletePlan(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/plans/${encodeURIComponent(id)}`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/plans/${encodeURIComponent(id)}`, {
         method: "DELETE",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1032,9 +1075,7 @@ class StayeaApiService {
    */
   async getUserReviews(): Promise<any[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/reviews`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/reviews`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1060,9 +1101,9 @@ class StayeaApiService {
     images?: string[]
   }): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/reviews`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/reviews`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(review),
       })
       if (res.ok) return await res.json()
@@ -1077,9 +1118,7 @@ class StayeaApiService {
    */
   async getUserVouchers(): Promise<any[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/vouchers`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/vouchers`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1096,9 +1135,9 @@ class StayeaApiService {
    */
   async claimVoucher(code: string): Promise<any> {
     try {
-      const res = await fetch(`${this.baseUrl}/user/vouchers/claim`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/user/vouchers/claim`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       })
       if (res.ok) return await res.json()
@@ -1135,7 +1174,7 @@ class StayeaApiService {
     try {
       const formData = new FormData()
       formData.append("file", file)
-      const res = await fetch("/api/upload/file", {
+      const res = await this.fetchWithAuth("/api/upload/file", {
         method: "POST",
         body: formData,
       })
@@ -1191,9 +1230,9 @@ class StayeaApiService {
    */
   async createAccommodation(dto: any): Promise<any> {
     try {
-      const res = await fetch(`/api/stayea/accommodations`, {
+      const res = await this.fetchWithAuth(`/api/stayea/accommodations`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(dto),
       })
       if (res.ok) {
@@ -1211,9 +1250,8 @@ class StayeaApiService {
    */
   async deleteAccommodation(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/stayea/accommodations/${id}`, {
+      const res = await this.fetchWithAuth(`/api/stayea/accommodations/${id}`, {
         method: "DELETE",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1251,9 +1289,9 @@ class StayeaApiService {
    */
   async createUser(dto: { name: string; email: string; password?: string; role?: string }): Promise<any> {
     try {
-      const res = await fetch(`/api/users`, {
+      const res = await this.fetchWithAuth(`/api/users`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: dto.name,
           email: dto.email,
@@ -1276,9 +1314,8 @@ class StayeaApiService {
    */
   async deleteUser(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/users/${id}`, {
+      const res = await this.fetchWithAuth(`/api/users/${id}`, {
         method: "DELETE",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1294,9 +1331,7 @@ class StayeaApiService {
       const searchParams = new URLSearchParams()
       if (params?.status) searchParams.set("status", params.status)
       if (params?.search) searchParams.set("search", params.search)
-      const res = await fetch(`/api/stayea/admin/partners/orders/queue?${searchParams.toString()}`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/queue?${searchParams.toString()}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1312,36 +1347,32 @@ class StayeaApiService {
    * Admin: Approve order and dispatch to partner
    */
   async adminApproveOrder(orderId: string, adminNotes?: string, reassignPartnerId?: string): Promise<any> {
-    try {
-      const res = await fetch(`/api/stayea/admin/partners/orders/${orderId}/approve`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
-        body: JSON.stringify({ adminNotes, reassignPartnerId }),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        return json.data || json
-      }
-    } catch {
-      // ignore
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/${orderId}/approve`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ adminNotes, reassignPartnerId }),
+    })
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(json.message || json.detail || `Không thể phê duyệt đơn hàng (HTTP ${res.status})`)
     }
-    return null
+    return json.data || json
   }
 
   /**
    * Admin: Reject or cancel an order
    */
   async adminRejectOrder(orderId: string, reason?: string): Promise<boolean> {
-    try {
-      const res = await fetch(`/api/stayea/admin/partners/orders/${orderId}/reject`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
-        body: JSON.stringify({ reason }),
-      })
-      return res.ok
-    } catch {
-      return false
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/${orderId}/reject`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    })
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}))
+      throw new Error(json.message || json.detail || `Không thể từ chối đơn hàng (HTTP ${res.status})`)
     }
+    return true
   }
 
   /**
@@ -1349,9 +1380,8 @@ class StayeaApiService {
    */
   async adminCompleteOrder(orderId: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/stayea/admin/partners/orders/${orderId}/complete`, {
+      const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/${orderId}/complete`, {
         method: "PATCH",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1368,21 +1398,7 @@ class StayeaApiService {
       if (params?.search) searchParams.set("search", params.search)
       if (params?.status) searchParams.set("status", params.status)
       if (params?.type) searchParams.set("type", params.type)
-      const res = await fetch(`/api/stayea/admin/partners?${searchParams.toString()}`, {
-        headers: this.getAuthHeader(),
-      })
-      if (res.ok) {
-        const json = await res.json()
-        const data = json.data || json
-        return Array.isArray(data) ? data : data.items || []
-      }
-    } catch {
-      // ignore
-    }
-
-    // Fallback to public directory for partner hub
-    try {
-      const res = await fetch(`/api/stayea/partner/directory`)
+      const res = await this.fetchWithAuth(`/api/stayea/admin/partners?${searchParams.toString()}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1402,11 +1418,8 @@ class StayeaApiService {
     try {
       const formData = new FormData()
       formData.append("file", file)
-      const headers = this.getAuthHeader()
-      // Note: do not set Content-Type header with FormData, browser sets boundary automatically
-      const res = await fetch(`/api/upload/file`, {
+      const res = await this.fetchWithAuth(`/api/upload/file`, {
         method: "POST",
-        headers,
         body: formData,
       })
       if (!res.ok) return null
@@ -1436,7 +1449,7 @@ class StayeaApiService {
       // ignore
     }
 
-    return this.adminCreatePartner(dto)
+    return null
   }
 
   /**
@@ -1496,20 +1509,50 @@ class StayeaApiService {
   }
 
   /**
-   * Partner Hub: Respond to order
+   * Partner Hub: Respond to order (with optional driver/concierge dispatch assignment)
    */
+  async adminFleet(partnerId: string, vehicle?: FleetVehicle): Promise<FleetVehicle[]> {
+    const url = `/api/stayea/admin/partners/${encodeURIComponent(partnerId)}/fleet`
+    if (vehicle) {
+      const saved = await this.fetchWithAuth(`${url}/${encodeURIComponent(vehicle.id)}/verify`, { method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ registrationReference: vehicle.registrationReference, insuranceUntil: vehicle.insuranceUntil }) })
+      if (!saved.ok) throw new Error("Không thể xác minh hồ sơ xe. Vui lòng tải lại.")
+    }
+    const res = await this.fetchWithAuth(url)
+    if (!res.ok) throw new Error("Không tải được đội xe.")
+    const json = await res.json()
+    return json.data ?? json
+  }
+
+  async fleetRequest<T>(path: string, method = "GET", payload?: object, partnerId?: string): Promise<T> {
+    const query = partnerId ? "?partnerId=" + encodeURIComponent(partnerId) : ""
+    const res = await this.fetchWithAuth(`/api/stayea/partner/fleet/${path}${query}`, {
+      method, headers: { "Content-Type": "application/json" }, body: payload ? JSON.stringify(payload) : undefined,
+    })
+    const json = await res.json()
+    if (!res.ok) throw new Error(json.detail || json.message || "Không thể cập nhật đội xe.")
+    return json.data ?? json
+  }
+
   async partnerRespondOrder(
     orderId: string,
     action: "accept" | "reject",
     reason?: string,
-    partnerId?: string
+    partnerId?: string,
+    driverInfo?: { driverName?: string; driverPhone?: string; vehiclePlate?: string }
   ): Promise<boolean> {
     try {
       const q = partnerId ? `?partnerId=${encodeURIComponent(partnerId)}` : ""
       const res = await this.fetchWithAuth(`/api/stayea/partner/orders/${orderId}/respond${q}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, note: reason }),
+        body: JSON.stringify({
+          action,
+          note: reason,
+          ...(driverInfo?.driverName ? { driverName: driverInfo.driverName } : {}),
+          ...(driverInfo?.driverPhone ? { driverPhone: driverInfo.driverPhone } : {}),
+          ...(driverInfo?.vehiclePlate ? { vehiclePlate: driverInfo.vehiclePlate } : {}),
+        }),
       })
       return res.ok
     } catch {
@@ -1704,7 +1747,7 @@ class StayeaApiService {
 
   async getAdminPromotions(): Promise<any[]> {
     try {
-      const res = await fetch(`${this.baseUrl}/deals/admin`, { headers: this.getAuthHeader() })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/deals/admin`)
       if (!res.ok) return []
       const json = await res.json()
       const data = json.data || json
@@ -1716,9 +1759,9 @@ class StayeaApiService {
 
   async createAdminPromotion(payload: Record<string, unknown>): Promise<any | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/deals/admin`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/deals/admin`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
       if (!res.ok) return null
@@ -1731,9 +1774,9 @@ class StayeaApiService {
 
   async updateAdminPromotion(id: string, payload: Record<string, unknown>): Promise<boolean> {
     try {
-      const res = await fetch(`${this.baseUrl}/deals/admin/${encodeURIComponent(id)}`, {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/deals/admin/${encodeURIComponent(id)}`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
       return res.ok
@@ -1748,9 +1791,7 @@ class StayeaApiService {
   async getPromotions(category?: string): Promise<any[]> {
     try {
       const q = category ? `?category=${encodeURIComponent(category)}` : ""
-      const res = await fetch(`${this.baseUrl}/deals${q}`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`${this.baseUrl}/deals${q}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1767,9 +1808,7 @@ class StayeaApiService {
    */
   async getClubProfile(): Promise<any> {
     try {
-      const res = await fetch(`/api/stayea/club/profile`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/club/profile`)
       if (res.ok) {
         const json = await res.json()
         return json.data || json
@@ -1785,9 +1824,7 @@ class StayeaApiService {
    */
   async getClubPerks(): Promise<any[]> {
     try {
-      const res = await fetch(`/api/stayea/club/perks`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/club/perks`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1802,15 +1839,22 @@ class StayeaApiService {
   /**
    * Club Loyalty: Claim perk
    */
-  async claimClubPerk(perkId: string): Promise<any> {
+  async claimClubPerk(
+    payload: string | { offerId: string; title: string; discount: string }
+  ): Promise<any> {
     try {
-      const res = await fetch(`/api/stayea/club/claim-perk`, {
+      const body =
+        typeof payload === "string"
+          ? { offerId: payload, title: "Ưu đãi Stayea Club", discount: "-10%" }
+          : payload
+      const res = await this.fetchWithAuth(`/api/stayea/club/claim-perk`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
-        body: JSON.stringify({ perkId }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
       })
       if (res.ok) {
-        return await res.json()
+        const json = await res.json()
+        return json.data || json
       }
     } catch {
       // ignore
@@ -1823,9 +1867,7 @@ class StayeaApiService {
    */
   async getClubHistory(): Promise<any[]> {
     try {
-      const res = await fetch(`/api/stayea/club/history`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/club/history`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1842,9 +1884,7 @@ class StayeaApiService {
    */
   async getPaymentMethods(): Promise<any[]> {
     try {
-      const res = await fetch(`/api/stayea/payments/methods`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/payments/methods`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1861,9 +1901,9 @@ class StayeaApiService {
    */
   async addPaymentMethod(payload: any): Promise<any> {
     try {
-      const res = await fetch(`/api/stayea/payments/methods`, {
+      const res = await this.fetchWithAuth(`/api/stayea/payments/methods`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
       if (res.ok) {
@@ -1880,9 +1920,8 @@ class StayeaApiService {
    */
   async deletePaymentMethod(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/stayea/payments/methods/${id}`, {
+      const res = await this.fetchWithAuth(`/api/stayea/payments/methods/${id}`, {
         method: "DELETE",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1895,9 +1934,8 @@ class StayeaApiService {
    */
   async setDefaultPaymentMethod(id: string): Promise<boolean> {
     try {
-      const res = await fetch(`/api/stayea/payments/methods/${id}/default`, {
+      const res = await this.fetchWithAuth(`/api/stayea/payments/methods/${id}/default`, {
         method: "PATCH",
-        headers: this.getAuthHeader(),
       })
       return res.ok
     } catch {
@@ -1963,9 +2001,7 @@ class StayeaApiService {
   async getAdminPayouts(status?: string): Promise<any[]> {
     try {
       const query = status ? `?status=${encodeURIComponent(status)}` : ""
-      const res = await fetch(`/api/stayea/payments/admin/payouts${query}`, {
-        headers: this.getAuthHeader(),
-      })
+      const res = await this.fetchWithAuth(`/api/stayea/payments/admin/payouts${query}`)
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -1984,9 +2020,9 @@ class StayeaApiService {
     id: string,
     payload: { status: string; adminNotes?: string; transactionRef?: string }
   ): Promise<any> {
-    const res = await fetch(`/api/stayea/payments/admin/payouts/${id}/status`, {
+    const res = await this.fetchWithAuth(`/api/stayea/payments/admin/payouts/${id}/status`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     const json = await res.json()
@@ -1999,6 +2035,13 @@ class StayeaApiService {
   /**
    * Analytics: Real-time revenue aggregation & trends
    */
+  async getReconciliationReceipts(): Promise<Array<{ reference: string; amount: string; expected: string; bookingCode: string; receivedAt: string }>> {
+    const response = await this.fetchWithAuth(`${this.baseUrl}/payments/admin/reconciliation`, { cache: "no-store" })
+    if (!response.ok) throw new Error("Không thể tải danh sách chuyển khoản cần đối soát.")
+    const body = await response.json()
+    return body.data ?? body
+  }
+
   async getAdminRevenueAnalytics(days: number = 7): Promise<any> {
     try {
       const res = await this.fetchWithAuth(`/api/stayea/bookings/admin/analytics/revenue?days=${days}&_t=${Date.now()}`)
@@ -2050,9 +2093,9 @@ class StayeaApiService {
     status: "active" | "inactive" | "pending_approval",
     reason?: string
   ): Promise<any> {
-    const res = await fetch(`/api/stayea/admin/partners/catalog/services/${id}/status`, {
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/catalog/services/${id}/status`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, reason }),
     })
     const json = await res.json()
@@ -2067,11 +2110,11 @@ class StayeaApiService {
    */
   async updateAdminPartnerStatus(
     id: string,
-    payload: { status: string; commissionRate?: number; adminNotes?: string }
+    payload: { status: string; commissionRate?: number; rentalCommissionPerDay?: number | null; adminNotes?: string }
   ): Promise<any> {
-    const res = await fetch(`/api/stayea/admin/partners/${id}/status`, {
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/${id}/status`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     const json = await res.json()
@@ -2104,10 +2147,22 @@ class StayeaApiService {
     return []
   }
 
-  async getChatMessages(conversationId: string, markReadBy?: "admin" | "participant"): Promise<{ conversation: any; messages: any[] }> {
+  async getChatMessages(
+    conversationId: string,
+    markReadBy?: "admin" | "participant",
+    sessionId?: string
+  ): Promise<{ conversation: any; messages: any[] }> {
     try {
-      const qs = markReadBy ? `?markReadBy=${markReadBy}&_t=${Date.now()}` : `?_t=${Date.now()}`
-      const res = await this.fetchWithAuth(`/api/stayea/chat/conversations/${conversationId}/messages${qs}`)
+      const params = new URLSearchParams()
+      if (markReadBy) params.set("markReadBy", markReadBy)
+      if (sessionId) params.set("sessionId", sessionId)
+      params.set("_t", String(Date.now()))
+      const headers: Record<string, string> = {}
+      if (sessionId) headers["x-chat-session"] = sessionId
+      const res = await this.fetchWithAuth(
+        `/api/stayea/chat/conversations/${encodeURIComponent(conversationId)}/messages?${params.toString()}`,
+        { headers }
+      )
       if (res.ok) {
         const json = await res.json()
         const data = json.data || json
@@ -2128,13 +2183,21 @@ class StayeaApiService {
     senderName?: string
     senderAvatar?: string
     senderId?: string
+    sessionId?: string
     metadata?: any
   }): Promise<any> {
-    const res = await this.fetchWithAuth(`/api/stayea/chat/conversations/${conversationId}/messages`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    })
+    const { sessionId, ...bodyPayload } = payload
+    const headers: Record<string, string> = { "Content-Type": "application/json" }
+    if (sessionId) headers["x-chat-session"] = sessionId
+    const qs = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : ""
+    const res = await this.fetchWithAuth(
+      `/api/stayea/chat/conversations/${encodeURIComponent(conversationId)}/messages${qs}`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyPayload),
+      }
+    )
     const json = await res.json()
     if (!res.ok) throw new Error(json.message || "Không thể gửi tin nhắn")
     return json.data || json
@@ -2148,9 +2211,9 @@ class StayeaApiService {
     initialMessage?: string
     metadata?: any
   }): Promise<{ conversation: any; messages: any[] }> {
-    const res = await fetch(`/api/stayea/chat/customer/start`, {
+    const res = await this.fetchWithAuth(`/api/stayea/chat/customer/start`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", ...this.getAuthHeader() },
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     })
     const json = await res.json()
@@ -2257,7 +2320,7 @@ class StayeaApiService {
       if (params?.category) q.set("category", params.category)
       if (params?.search) q.set("search", params.search)
       if (params?.partnerId) q.set("partnerId", params.partnerId)
-      const res = await fetch(`${this.baseUrl}/api/stayea/blogs?${q.toString()}`)
+      const res = await fetch(`${this.baseUrl}/blogs?${q.toString()}`)
       if (!res.ok) return []
       const json = await res.json()
       return json.data || json || []
@@ -2268,7 +2331,7 @@ class StayeaApiService {
 
   async getBlogDetail(idOrSlug: string): Promise<any | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/stayea/blogs/${idOrSlug}`)
+      const res = await fetch(`${this.baseUrl}/blogs/${encodeURIComponent(idOrSlug)}`)
       if (!res.ok) return null
       const json = await res.json()
       return json.data || json
@@ -2786,6 +2849,133 @@ class StayeaApiService {
       return json.data || json || null
     } catch {
       return null
+    }
+  }
+
+  async getTransportRoutes(): Promise<{
+    zones: Array<{ id: string; label: string; shortLabel: string }>
+    vehicles: Array<{ id: string; label: string; examples: string; capacity: string; minFare: number }>
+    popularRoutes: Array<{
+      pickupZone?: { id: string; label: string; shortLabel: string }
+      dropoffZone?: { id: string; label: string; shortLabel: string }
+      distanceKm: number
+      durationMin: number
+      fares: Record<string, number>
+    }>
+    addonPrices: { sedan_4: number; suv_7: number }
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/bookings/transport/routes`)
+      if (!res.ok) return null
+      const json = await res.json()
+      return json.data || json
+    } catch {
+      return null
+    }
+  }
+
+  async quoteTransport(payload: {
+    pickupZone: string
+    dropoffZone: string
+    vehicleType: string
+    tripType?: "one_way" | "round_trip"
+    pickupTime?: string
+  }): Promise<{
+    pickupZone: { id: string; label: string; shortLabel: string }
+    dropoffZone: { id: string; label: string; shortLabel: string }
+    vehicleType: string
+    vehicleLabel: string
+    vehicleExamples: string
+    capacity: string
+    tripType: "one_way" | "round_trip"
+    distanceKm: number
+    estimatedDurationMin: number
+    oneWayFare: number
+    nightSurcharge: number
+    isNightTrip: boolean
+    roundTripDiscount: number
+    finalAmount: number
+    tollIncluded: boolean
+    freeWaitingMinutes: number
+  } | null> {
+    try {
+      const res = await fetch(`${this.baseUrl}/bookings/transport/quote`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+      if (!res.ok) return null
+      const json = await res.json()
+      return json.data || json
+    } catch {
+      return null
+    }
+  }
+
+  async lookupPublicBooking(code: string, contact: string): Promise<any | null> {
+    const q = new URLSearchParams({
+      code: code.trim().toUpperCase(),
+      contact: contact.trim(),
+    })
+    const res = await fetch(`${this.baseUrl}/bookings/lookup?${q.toString()}`)
+    const json = await res.json().catch(() => ({}))
+    if (!res.ok) {
+      throw new Error(json.message || "Không tìm thấy đơn đặt chỗ phù hợp.")
+    }
+    return json.data || json
+  }
+
+  async getClubReferralOverview(): Promise<{
+    referralCode: string
+    shareUrl: string
+    commissionRatePercent: number
+    referredDiscountPercent: number
+    referredDiscountMaxVnd: number
+    totalReferrals: number
+    confirmedReferrals: number
+    earnedCommissionPoints: number
+    earnedCommissionVnd: number
+    pendingCommissionPoints: number
+    pendingCommissionVnd: number
+    recentReferrals: Array<{
+      id: string
+      bookingCode: string
+      title: string
+      bookingType: string
+      finalAmount: number
+      status: string
+      paymentStatus: string
+      commissionPoints: number
+      commissionVnd: number
+      createdAt: string
+    }>
+  } | null> {
+    try {
+      const res = await this.fetchWithAuth(`${this.baseUrl}/club/referral/overview`)
+      if (!res.ok) return null
+      const json = await res.json()
+      return json.data || json
+    } catch {
+      return null
+    }
+  }
+
+  async validateReferralCode(code: string): Promise<{
+    isValid: boolean
+    referralCode?: string
+    discountPercent?: number
+    maxDiscountVnd?: number
+    message?: string
+  }> {
+    try {
+      const res = await fetch(
+        `${this.baseUrl}/club/referral/validate?code=${encodeURIComponent(code.trim().toUpperCase())}`
+      )
+      if (!res.ok) return { isValid: false, message: "Không thể kiểm tra mã giới thiệu" }
+      const json = await res.json()
+      return json.data || json
+    } catch {
+      return { isValid: false, message: "Lỗi kết nối máy chủ" }
     }
   }
 }

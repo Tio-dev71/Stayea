@@ -30,8 +30,12 @@ import type { PartnerOrderData } from "../types"
 interface PartnerOrdersManagerProps {
   orders: PartnerOrderData[]
   partnerId?: string
-  onAcceptOrder: (orderId: string) => void
+  onAcceptOrder: (
+    orderId: string,
+    payload?: { note?: string; driverName?: string; driverPhone?: string; vehiclePlate?: string }
+  ) => void
   onRejectOrder: (orderId: string, reason: string) => void
+  onNavigateToFleet?: () => void
   onNavigateToPms?: () => void
 }
 
@@ -55,6 +59,7 @@ export function PartnerOrdersManager({
   onAcceptOrder,
   onRejectOrder,
   onNavigateToPms,
+  onNavigateToFleet,
 }: PartnerOrdersManagerProps) {
   const [activeTab, setActiveTabState] = useState<
     "all" | "sent_to_partner" | "partner_accepted" | "completed" | "rejected"
@@ -96,6 +101,11 @@ export function PartnerOrdersManager({
   const [searchTerm, setSearchTerm] = useState("")
   const [rejectionModalOrderId, setRejectionModalOrderId] = useState<string | null>(null)
   const [rejectionReason, setRejectionReason] = useState("")
+  const [acceptModalOrder, setAcceptModalOrder] = useState<PartnerOrderData | null>(null)
+  const [driverNameInput, setDriverNameInput] = useState("")
+  const [driverPhoneInput, setDriverPhoneInput] = useState("")
+  const [vehiclePlateInput, setVehiclePlateInput] = useState("")
+  const [acceptNoteInput, setAcceptNoteInput] = useState("")
 
   // Incidental Services & Folio states
   const [selectedOrderForService, setSelectedOrderForService] = useState<PartnerOrderData | null>(null)
@@ -637,7 +647,13 @@ export function PartnerOrdersManager({
                       </button>
 
                       <button
-                        onClick={() => onAcceptOrder(order.id)}
+                        onClick={() => {
+                          setAcceptModalOrder(order)
+                          setDriverNameInput("")
+                          setDriverPhoneInput("")
+                          setVehiclePlateInput("")
+                          setAcceptNoteInput("")
+                        }}
                         className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
                       >
                         <CheckCircle2 className="w-4 h-4" />
@@ -648,7 +664,9 @@ export function PartnerOrdersManager({
                 )}
 
                 {/* In-Service Action Row for In-House Guests (Minibar, Fruit, Drinks, Incidental Services) */}
-                {(order.status === "partner_accepted" || order.status === "in_progress") && (
+                {order.serviceType === "transport" && ["partner_accepted", "in_progress"].includes(order.status) &&
+                  <button className="mt-3 text-sm font-semibold text-teal-800 underline" onClick={onNavigateToFleet}>Quản lý giao và trả xe</button>}
+                {order.serviceType === "stay" && (order.status === "partner_accepted" || order.status === "in_progress") && (
                   <div className="mt-5 pt-3.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-emerald-50/50 -mx-5 -mb-5 p-4 rounded-b-2xl border-t border-emerald-100/80">
                     <div className="flex items-center gap-2.5 text-xs text-slate-700">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
@@ -733,6 +751,119 @@ export function PartnerOrdersManager({
                 Gửi lý do từ chối
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Accept Order & Assign Driver / Concierge Dispatch Info */}
+      {acceptModalOrder && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+          <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl p-6 shadow-2xl text-slate-900 animate-in fade-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between gap-2 pb-3 border-b border-slate-100">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-600" />
+                  <span>Xác Nhận Nhận Khách</span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Đơn #{acceptModalOrder.orderCode} · Khách: <strong>{acceptModalOrder.customerName}</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAcceptModalOrder(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                onAcceptOrder(acceptModalOrder.id, {
+                  note: acceptNoteInput.trim() || undefined,
+                  driverName: driverNameInput.trim() || undefined,
+                  driverPhone: driverPhoneInput.trim() || undefined,
+                  vehiclePlate: vehiclePlateInput.trim().toUpperCase() || undefined,
+                })
+                setAcceptModalOrder(null)
+              }}
+              className="mt-4 space-y-3"
+            >
+              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-[11px] text-emerald-900">
+                Với đơn xe đưa đón / combo có đón sân bay, điền thông tin tài xế bên dưới để tự động cập nhật lên <strong>E-Ticket QR</strong> của khách. (Có thể bỏ trống nếu là phòng nghỉ tự check-in).
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    Tên tài xế / NV tiếp đón
+                  </label>
+                  <input
+                    type="text"
+                    value={driverNameInput}
+                    onChange={(e) => setDriverNameInput(e.target.value)}
+                    placeholder="VD: Nguyễn Văn Tài"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                    SĐT tài xế / Lễ tân
+                  </label>
+                  <input
+                    type="tel"
+                    value={driverPhoneInput}
+                    onChange={(e) => setDriverPhoneInput(e.target.value)}
+                    placeholder="0909 123 456"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Biển số xe / Mã phòng dự kiến
+                </label>
+                <input
+                  type="text"
+                  value={vehiclePlateInput}
+                  onChange={(e) => setVehiclePlateInput(e.target.value.toUpperCase())}
+                  placeholder="VD: 68A-246.89 hoặc Villa 05"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono uppercase focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                  Ghi chú gửi hệ thống & khách
+                </label>
+                <textarea
+                  rows={2}
+                  value={acceptNoteInput}
+                  onChange={(e) => setAcceptNoteInput(e.target.value)}
+                  placeholder="VD: Tài xế sẽ cầm bảng tên đón khách tại cổng ra ga đến nội địa PQC..."
+                  className="w-full px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs focus:outline-none focus:border-emerald-600"
+                />
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setAcceptModalOrder(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:text-slate-900 bg-slate-100 cursor-pointer"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-700 cursor-pointer shadow-xs"
+                >
+                  Xác nhận tiếp nhận đơn
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

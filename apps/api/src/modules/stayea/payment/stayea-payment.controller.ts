@@ -113,7 +113,7 @@ export class StayeaPaymentController {
   }
 
   @Post("checkout")
-  @ApiOperation({ summary: "Process sandbox checkout for a booking" })
+  @ApiOperation({ summary: "Process sandbox checkout for a booking (Non-production only)" })
   async checkout(
     @Request() req: { user: { id: string } },
     @Body() dto: CheckoutBookingDto
@@ -121,29 +121,42 @@ export class StayeaPaymentController {
     return this.paymentService.processCheckout(req.user.id, dto)
   }
 
-  @Public()
+  @Roles("PARTNER")
   @Post("payouts/request")
   @UseEnvelope()
   @ApiOperation({ summary: "Partner requests a payout withdrawal" })
   async requestPayout(
-    @Request() req: any,
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Body() dto: RequestPayoutDto,
     @Query("partnerId") partnerId?: string
   ) {
-    const userId = req?.user?.id || req?.user?.sub || ""
-    return this.paymentService.requestPartnerPayout(userId, dto, partnerId)
+    return this.paymentService.requestPartnerPayout(
+      req.user.id,
+      dto,
+      partnerId,
+      req.user.roles
+    )
   }
 
-  @Public()
+  @Roles("PARTNER")
   @Get("payouts/overview")
   @UseEnvelope()
   @ApiOperation({ summary: "Get partner settlement overview (available balance, history)" })
   async getPayoutOverview(
-    @Request() req: any,
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Query("partnerId") partnerId?: string
   ) {
-    const userId = req?.user?.id || req?.user?.sub || ""
-    return this.paymentService.getPartnerPayoutOverview(userId, partnerId)
+    return this.paymentService.getPartnerPayoutOverview(
+      req.user.id,
+      partnerId,
+      req.user.roles
+    )
+  }
+
+  @Get("admin/reconciliation")
+  @Roles("ADMIN")
+  async reconciliation() {
+    return this.paymentService.listReconciliationReceipts()
   }
 
   @Get("admin/payouts")

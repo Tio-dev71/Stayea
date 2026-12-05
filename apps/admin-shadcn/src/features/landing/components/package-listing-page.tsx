@@ -6,11 +6,13 @@ import {
   List,
   ChevronDown,
   ChevronUp,
+  Sparkles,
 } from "lucide-react"
 import { PackageHero } from "./package-hero"
 import { PackageFilterToolbar } from "./package-filter-toolbar"
 import { PackageCard } from "./package-card"
 import { PackageCustomBanner } from "./package-custom-banner"
+import { ComboBuilderModal } from "./combo-builder-modal"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import {
   PACKAGE_FILTER_DURATIONS,
@@ -83,6 +85,7 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("grid")
   const [isExpanded, setIsExpanded] = React.useState<boolean>(false)
   const [wishlistIds, setWishlistIds] = React.useState<Set<string>>(new Set())
+  const [comboBuilderOpen, setComboBuilderOpen] = React.useState<boolean>(false)
 
   function handleToggleWishlist(id: string) {
     setWishlistIds((prev) => {
@@ -165,6 +168,7 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
 
     return list
   }, [
+    packages,
     selectedAudience,
     searchQuery,
     selectedDuration,
@@ -214,7 +218,15 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
             </h2>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setComboBuilderOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Tự ghép Combo (-10%)</span>
+            </button>
             <span className="text-xs text-slate-500 font-medium">
               Hiển thị {displayedItems.length > 0 ? `1-${displayedItems.length}` : "0"} trong {filteredItems.length} gói
             </span>
@@ -278,15 +290,24 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
               Chưa có gói combo hành trình nào được đăng tải.
             </p>
             <p className="text-xs text-slate-500 max-w-md mx-auto">
-              Bạn có thể tự tạo gói combo nghỉ dưỡng hoặc tour trọn gói mới từ cổng Quản trị hệ thống.
+              Bạn có thể tự ghép Combo nghỉ dưỡng + xe sân bay + tour ngay hoặc tạo gói mới từ cổng Quản trị.
             </p>
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="mt-3 px-4 py-2 rounded-xl bg-[#0c3b40] text-white text-xs font-medium hover:bg-[#072528] transition-colors cursor-pointer"
-            >
-              Đặt lại bộ lọc
-            </button>
+            <div className="flex items-center justify-center gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setComboBuilderOpen(true)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 transition-colors cursor-pointer"
+              >
+                Tự ghép Combo (-10%)
+              </button>
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="px-4 py-2 rounded-xl bg-[#0c3b40] text-white text-xs font-medium hover:bg-[#072528] transition-colors cursor-pointer"
+              >
+                Đặt lại bộ lọc
+              </button>
+            </div>
           </div>
         )}
 
@@ -309,8 +330,14 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
         )}
 
         {/* 6. Custom Itinerary CTA Banner */}
-        <PackageCustomBanner />
+        <PackageCustomBanner onOpenBuilder={() => setComboBuilderOpen(true)} />
       </div>
+
+      <ComboBuilderModal
+        open={comboBuilderOpen}
+        onClose={() => setComboBuilderOpen(false)}
+        onNavigate={onNavigate}
+      />
     </div>
   )
 }

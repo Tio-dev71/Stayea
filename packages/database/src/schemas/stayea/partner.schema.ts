@@ -87,6 +87,9 @@ export const partnerServicesTable = pgTable(
     images: jsonb("images").$type<string[]>().notNull().default([]),
     attributes: jsonb("attributes")
       .$type<{
+        requiresVerifiedFleet?: boolean
+        totalUnits?: number
+        capacity?: number
         vehicleType?: "xe_4_cho" | "xe_7_cho" | "xe_16_cho" | "xe_may" | "can_o" | string
         transmission?: "tu_dong" | "so_san" | string
         hasDriver?: boolean

@@ -1,6 +1,7 @@
-import { Body, Controller, Get, Post, Request } from "@nestjs/common"
+import { Body, Controller, Get, Post, Query, Request } from "@nestjs/common"
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger"
 
+import { Public } from "@/shared-kernel/infrastructure/decorators/public.decorator"
 import { UseEnvelope } from "@/shared-kernel/infrastructure/decorators/use-envelope.decorator"
 
 import { ClaimPerkDto } from "@/modules/stayea/club/dtos/club.dto"
@@ -11,6 +12,19 @@ import { StayeaClubService } from "@/modules/stayea/club/stayea-club.service"
 @ApiBearerAuth()
 export class StayeaClubController {
   constructor(private readonly clubService: StayeaClubService) {}
+
+  @Get("referral/overview")
+  @ApiOperation({ summary: "Get CTV / Referral dashboard metrics and shareable code" })
+  async getReferralOverview(@Request() req: { user: { id: string } }) {
+    return this.clubService.getReferralOverview(req.user.id)
+  }
+
+  @Public()
+  @Get("referral/validate")
+  @ApiOperation({ summary: "Validate a friend/CTV referral code publicly" })
+  async validateReferralCode(@Query("code") code: string) {
+    return this.clubService.validateReferralCode(code)
+  }
 
   @Get("profile")
   @ApiOperation({ summary: "Get user Stayea Club loyalty profile and points balance" })

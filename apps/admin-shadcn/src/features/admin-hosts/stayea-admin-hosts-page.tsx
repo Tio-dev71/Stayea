@@ -1,5 +1,6 @@
 "use client"
 
+import type { FleetVehicle } from "@/lib/stayea-api-service"
 import { useState, useEffect, useMemo } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -56,6 +57,14 @@ export function StayeaAdminHostsPage({
 
   // KYC Partner Review Modal State
   const [kycPartner, setKycPartner] = useState<HostPartnerItem | null>(null)
+  const [dailyCommission, setDailyCommission] = useState("")
+  const [fleet, setFleet] = useState<FleetVehicle[]>([])
+  useEffect(() => {
+    let active = true
+    setFleet([])
+    if (kycPartner?.id) stayeaApi.adminFleet(kycPartner.id).then(rows => { if (active) setFleet(rows) }).catch(e => { if (active) toast.error(e.message) })
+    return () => { active = false }
+  }, [kycPartner?.id])
   const [kycCommission, setKycCommission] = useState(10)
   const [kycNotes, setKycNotes] = useState("")
   const [kycProcessing, setKycProcessing] = useState(false)
@@ -225,6 +234,7 @@ export function StayeaAdminHostsPage({
   }
 
   const handleOpenKycModal = (host: HostPartnerItem) => {
+    setDailyCommission(String(host.raw?.metadata?.rentalCommissionPerDay ?? ""))
     setKycPartner(host)
     setKycCommission(host.raw?.commissionRate ? Number(host.raw.commissionRate) : 10)
     setKycNotes(host.raw?.adminNotes || "")
@@ -236,6 +246,7 @@ export function StayeaAdminHostsPage({
     try {
       await stayeaApi.updateAdminPartnerStatus(kycPartner.id, {
         status: newStatus,
+        rentalCommissionPerDay: dailyCommission === "" ? null : Number(dailyCommission),
         commissionRate: kycCommission,
         adminNotes: kycNotes.trim() || undefined,
       })
@@ -261,6 +272,7 @@ export function StayeaAdminHostsPage({
                 commission: `${kycCommission}%`,
                 raw: {
                   ...h.raw,
+                  metadata: { ...h.raw?.metadata, rentalCommissionPerDay: dailyCommission === "" ? null : Number(dailyCommission) },
                   status: newStatus,
                   commissionRate: kycCommission,
                   adminNotes: kycNotes,
@@ -701,6 +713,19 @@ export function StayeaAdminHostsPage({
                 </div>
               </div>
 
+              <label className="block space-y-1 text-xs font-semibold">
+                Hoa hồng thuê xe theo thỏa thuận (đồng/xe/ngày)
+                <input type="number" min="0" step="1" placeholder="Để trống để tính theo tỷ lệ %" value={dailyCommission}
+                  onChange={event => setDailyCommission(event.target.value)} className="block w-full rounded-lg border p-2" />
+              </label>
+              {fleet.length > 0 && <section className="space-y-2"><h3 className="text-sm font-bold">Hồ sơ phương tiện</h3>
+                {fleet.map(v => <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span>{v.plate} · Hồ sơ {v.registrationReference} · Bảo hiểm đến {v.insuranceUntil}</span>
+                  {v.verifiedAt ? <span>Đã xác minh</span> : <button type="button" className="text-teal-800 underline" onClick={async () => {
+                    try { setFleet(await stayeaApi.adminFleet(kycPartner.id, v)) } catch (e) { toast.error(e instanceof Error ? e.message : "Xác minh thất bại") }
+                  }}>Xác nhận đã kiểm tra</button>}
+                </div>)}
+              </section>}
               {/* Admin Internal Review Notes */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700">

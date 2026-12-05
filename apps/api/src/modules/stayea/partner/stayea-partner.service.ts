@@ -1,10 +1,15 @@
+import { partnerCommission } from "../booking/partner-commission.js"
+import { restoreRedemption } from "../booking/restore-redemption.js"
+import { businessDate, checkSupply, fleetCapacity, physicalCapacity, calendarTime, occupiedUnits, lockSupply } from "../booking/service-availability.js"
 import { randomUUID } from "node:crypto"
 import {
   BadRequestException,
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
   Optional,
+  UnauthorizedException,
 } from "@nestjs/common"
 import { EventEmitter2 } from "@nestjs/event-emitter"
 import type { OnModuleInit } from "@nestjs/common"
@@ -64,6 +69,17 @@ export class StayeaPartnerService implements OnModuleInit {
 
   async syncServiceToCatalog(service: any, hostName?: string) {
     try {
+      if (service?.status && service.status !== "active") {
+        await this.db
+          .delete(stayeaAccommodationsTable)
+          .where(eq(stayeaAccommodationsTable.id, service.id))
+          .catch(() => {})
+        await this.db
+          .delete(stayeaExperiencesTable)
+          .where(eq(stayeaExperiencesTable.id, service.id))
+          .catch(() => {})
+        return
+      }
       const defaultStayImg = "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b"
       const defaultExpImg = "https://images.unsplash.com/photo-1544551763-46a013bb70d5"
       const images: string[] = Array.isArray(service.images) && service.images.length > 0
@@ -90,10 +106,10 @@ export class StayeaPartnerService implements OnModuleInit {
             slug,
             location: service.location || "Phú Quốc",
             category: cat,
-            pricePerNight: service.price ? service.price.toString() : "1500000",
+            pricePerNight: String(service.price),
             originalPrice: service.originalPrice ? service.originalPrice.toString() : null,
-            rating: "5.00",
-            reviewCount: 1,
+            rating: "0.00",
+            reviewCount: 0,
             imageUrl: img,
             gallery: images.length > 0 ? images : [img],
             badge: "Đối tác xác thực",
@@ -104,7 +120,7 @@ export class StayeaPartnerService implements OnModuleInit {
             isFeatured: true,
             hostName: hostName || "Đối tác STAYEA",
             description: service.description || "",
-            cancellationPolicy: "Miễn phí hủy phòng trước 48 giờ",
+            cancellationPolicy: attrs.cancellationPolicy || null,
           })
           .onConflictDoUpdate({
             target: stayeaAccommodationsTable.id,
@@ -112,7 +128,7 @@ export class StayeaPartnerService implements OnModuleInit {
               title: service.title,
               location: service.location || "Phú Quốc",
               category: cat,
-              pricePerNight: service.price ? service.price.toString() : "1500000",
+              pricePerNight: String(service.price),
               originalPrice: service.originalPrice ? service.originalPrice.toString() : null,
               imageUrl: img,
               gallery: images.length > 0 ? images : [img],
@@ -204,7 +220,7 @@ export class StayeaPartnerService implements OnModuleInit {
               1,
               Number((s.attributes as any)?.totalUnits) ||
               Number((s.attributes as any)?.capacity) ||
-              (s.serviceType === "transport" ? 5 : s.serviceType === "experience" ? 20 : 1)
+              (s.serviceType === "experience" ? 20 : 1)
             )
             const today = new Date()
             const initialDates = []
@@ -238,22 +254,53 @@ export class StayeaPartnerService implements OnModuleInit {
   // 1. PARTNER PROFILE MANAGEMENT
   // ==========================================
 
-  async getProfileByUserId(userId: string) {
-    let userEmail: string | undefined
-    try {
-      const [u] = await this.db.select({ email: usersTable.email }).from(usersTable).where(eq(usersTable.id, userId)).limit(1)
-      if (u) userEmail = u.email
-    } catch {}
-
-    const conditions = [eq(partnerProfilesTable.userId, userId)]
-    if (userEmail) {
-      conditions.push(ilike(partnerProfilesTable.email, userEmail))
+  /**
+   * Resolve and strictly verify that the caller owns the requested partnerId
+   * (unless the caller holds the ADMIN role). Never falls back to another partner.
+   */
+  async resolveAuthorizedPartnerId(
+    userId: string | undefined,
+    userRoles: string[] | undefined,
+    requestedPartnerId?: string
+  ): Promise<string> {
+    if (!userId) {
+      throw new UnauthorizedException("Vui lòng đăng nhập tài khoản Đối tác")
     }
 
+    const isAdmin = Array.isArray(userRoles) && userRoles.includes("ADMIN")
+
+    if (requestedPartnerId && requestedPartnerId.trim().length > 0) {
+      const targetId = requestedPartnerId.trim()
+      const [partner] = await this.db
+        .select()
+        .from(partnerProfilesTable)
+        .where(eq(partnerProfilesTable.id, targetId))
+        .limit(1)
+
+      if (!partner) {
+        throw new NotFoundException(`Không tìm thấy hồ sơ đối tác "${targetId}"`)
+      }
+
+      if (!isAdmin && partner.userId !== userId) {
+        throw new ForbiddenException("Bạn không có quyền truy cập hồ sơ đối tác này")
+      }
+
+      return partner.id
+    }
+
+    const profile = await this.getProfileByUserId(userId)
+    if (!profile) {
+      throw new ForbiddenException("Tài khoản chưa liên kết hồ sơ đối tác STAYEA")
+    }
+
+    return profile.id
+  }
+
+  async getProfileByUserId(userId: string) {
     const [profile] = await this.db
       .select()
       .from(partnerProfilesTable)
-      .where(or(...conditions))
+      .where(eq(partnerProfilesTable.userId, userId))
       .orderBy(desc(partnerProfilesTable.createdAt))
       .limit(1)
 
@@ -261,26 +308,15 @@ export class StayeaPartnerService implements OnModuleInit {
   }
 
   async getAllProfilesByUserId(userId: string) {
-    let userEmail: string | undefined
-    try {
-      const [u] = await this.db.select({ email: usersTable.email }).from(usersTable).where(eq(usersTable.id, userId)).limit(1)
-      if (u) userEmail = u.email
-    } catch {}
-
-    const conditions = [eq(partnerProfilesTable.userId, userId)]
-    if (userEmail) {
-      conditions.push(ilike(partnerProfilesTable.email, userEmail))
-    }
-
     return this.db
       .select()
       .from(partnerProfilesTable)
-      .where(or(...conditions))
+      .where(eq(partnerProfilesTable.userId, userId))
       .orderBy(desc(partnerProfilesTable.createdAt))
   }
 
-  async getProfileById(id: string) {
-    const [profile] = await this.db
+  async getProfileById(id: string, db: DrizzleDb = this.db) {
+    const [profile] = await db
       .select()
       .from(partnerProfilesTable)
       .where(eq(partnerProfilesTable.id, id))
@@ -311,7 +347,7 @@ export class StayeaPartnerService implements OnModuleInit {
         bankName: dto.bankName,
         bankAccount: dto.bankAccount,
         bankAccountHolder: dto.bankAccountHolder,
-        status: "approved",
+        status: "pending",
         commissionRate: "10.00",
         rating: "0.00",
         totalOrders: 0,
@@ -446,11 +482,12 @@ export class StayeaPartnerService implements OnModuleInit {
         ...(dto.commissionRate !== undefined
           ? { commissionRate: dto.commissionRate.toFixed(2) }
           : {}),
-        ...(dto.adminNotes
+        ...(dto.adminNotes || dto.rentalCommissionPerDay !== undefined
           ? {
               metadata: {
                 ...(partner.metadata || {}),
-                adminNotes: dto.adminNotes,
+                ...(dto.adminNotes ? { adminNotes: dto.adminNotes } : {}),
+                ...(dto.rentalCommissionPerDay !== undefined ? { rentalCommissionPerDay: dto.rentalCommissionPerDay } : {}),
                 reviewedAt: new Date().toISOString(),
               },
             }
@@ -459,6 +496,24 @@ export class StayeaPartnerService implements OnModuleInit {
       })
       .where(eq(partnerProfilesTable.id, partner.id))
       .returning()
+
+    if (dto.status !== "approved") {
+      const partnerSvcs = await this.db
+        .select({ id: partnerServicesTable.id })
+        .from(partnerServicesTable)
+        .where(eq(partnerServicesTable.partnerId, partner.id))
+      const svcIds = partnerSvcs.map((s) => s.id)
+      if (svcIds.length > 0) {
+        await this.db
+          .delete(stayeaAccommodationsTable)
+          .where(inArray(stayeaAccommodationsTable.id, svcIds))
+          .catch(() => {})
+        await this.db
+          .delete(stayeaExperiencesTable)
+          .where(inArray(stayeaExperiencesTable.id, svcIds))
+          .catch(() => {})
+      }
+    }
 
     return updated
   }
@@ -557,63 +612,14 @@ export class StayeaPartnerService implements OnModuleInit {
 
   async createService(
     partnerId: string,
-    dto: CreatePartnerServiceDto,
-    userId?: string
+    dto: CreatePartnerServiceDto
   ) {
-    let profile: any
-    try {
-      profile = await this.getProfileById(partnerId)
-    } catch {
-      profile = null
-    }
-
-    if (!profile) {
-      let realUser: any = null
-      if (userId) {
-        const [u] = await this.db
-          .select()
-          .from(usersTable)
-          .where(eq(usersTable.id, userId))
-          .limit(1)
-        realUser = u
-      }
-
-      const [created] = await this.db
-        .insert(partnerProfilesTable)
-        .values({
-          id: partnerId,
-          userId: realUser?.id || userId || generateUid("usr_partner"),
-          businessName: realUser?.name
-            ? `Cơ sở ${realUser.name}`
-            : "Cơ sở đối tác",
-          businessType:
-            dto.serviceType === "transport"
-              ? "transport"
-              : dto.serviceType === "experience"
-              ? "tour"
-              : "homestay",
-          contactName: realUser?.name || "Chủ cơ sở",
-          phone: realUser?.phone || "",
-          email: realUser?.email || "partner@stayea.com",
-          address: dto.location || "Phú Quốc",
-          city: "Phú Quốc",
-          status: "approved",
-          commissionRate: "10.00",
-          rating: "0.00",
-          totalOrders: 0,
-          metadata: {},
-        })
-        .onConflictDoNothing()
-        .returning()
-
-      profile = created || (await this.getProfileById(partnerId))
-    }
+    const profile = await this.getProfileById(partnerId)
 
     const serviceId = generateUid("svc")
     const isPartnerApproved = profile.status === "approved"
     const serviceStatus =
-      (dto.status as "active" | "inactive" | "pending_approval") ||
-      (isPartnerApproved ? "active" : "pending_approval")
+      dto.status === "inactive" ? "inactive" : isPartnerApproved ? (dto.status ?? "active") : "pending_approval"
 
     const [service] = await this.db
       .insert(partnerServicesTable)
@@ -628,7 +634,7 @@ export class StayeaPartnerService implements OnModuleInit {
         originalPrice: dto.originalPrice ? dto.originalPrice.toString() : null,
         unit: dto.unit || (dto.serviceType === "transport" ? "ngày" : "đêm"),
         images: dto.images || [],
-        attributes: (dto.attributes as any) || {},
+        attributes: { ...dto.attributes, ...(dto.serviceType === "transport" && /ngày|day/i.test(dto.unit || "ngày") ? { requiresVerifiedFleet: true } : {}) },
         status: serviceStatus,
       })
       .returning()
@@ -651,7 +657,7 @@ export class StayeaPartnerService implements OnModuleInit {
         1,
         Number((dto.attributes as any)?.totalUnits) ||
         Number((dto.attributes as any)?.capacity) ||
-        (dto.serviceType === "transport" ? 5 : dto.serviceType === "experience" ? 20 : 1)
+        (dto.serviceType === "experience" ? 20 : 1)
       )
       const today = new Date()
       const initialDates = []
@@ -684,20 +690,25 @@ export class StayeaPartnerService implements OnModuleInit {
     serviceId: string,
     dto: UpdatePartnerServiceDto
   ) {
-    const conditions = [eq(partnerServicesTable.id, serviceId)]
-    if (partnerId) {
-      conditions.push(eq(partnerServicesTable.partnerId, partnerId))
+    if (!partnerId) {
+      throw new ForbiddenException("Không xác định được quyền đối tác")
     }
     const [existing] = await this.db
       .select()
       .from(partnerServicesTable)
-      .where(and(...conditions))
+      .where(
+        and(
+          eq(partnerServicesTable.id, serviceId),
+          eq(partnerServicesTable.partnerId, partnerId)
+        )
+      )
       .limit(1)
 
     if (!existing) {
       throw new NotFoundException("Không tìm thấy dịch vụ hoặc bạn không có quyền sửa")
     }
 
+    if (dto.status === "active" && (await this.getProfileById(partnerId)).status !== "approved") throw new BadRequestException("Hồ sơ đối tác chưa được xác minh.")
     const [updated] = await this.db
       .update(partnerServicesTable)
       .set({
@@ -710,13 +721,18 @@ export class StayeaPartnerService implements OnModuleInit {
           : {}),
         ...(dto.unit ? { unit: dto.unit } : {}),
         ...(dto.images ? { images: dto.images } : {}),
-        ...(dto.attributes ? { attributes: dto.attributes as any } : {}),
+        ...(dto.attributes ? { attributes: { ...dto.attributes, requiresVerifiedFleet: existing.attributes.requiresVerifiedFleet === true } } : {}),
         ...(dto.status ? { status: dto.status } : {}),
       })
-      .where(eq(partnerServicesTable.id, serviceId))
+      .where(
+        and(
+          eq(partnerServicesTable.id, serviceId),
+          eq(partnerServicesTable.partnerId, partnerId)
+        )
+      )
       .returning()
 
-    // Automatically sync update into catalog
+    // Automatically sync update into catalog (or remove if inactive/pending)
     if (updated) {
       await this.syncServiceToCatalog(updated)
     }
@@ -725,23 +741,32 @@ export class StayeaPartnerService implements OnModuleInit {
   }
 
   async deleteService(partnerId: string, serviceId: string) {
-    const conditions = [eq(partnerServicesTable.id, serviceId)]
-    if (partnerId) {
-      conditions.push(eq(partnerServicesTable.partnerId, partnerId))
+    if (!partnerId) {
+      throw new ForbiddenException("Không xác định được quyền đối tác")
     }
     const [existing] = await this.db
       .select()
       .from(partnerServicesTable)
-      .where(and(...conditions))
+      .where(
+        and(
+          eq(partnerServicesTable.id, serviceId),
+          eq(partnerServicesTable.partnerId, partnerId)
+        )
+      )
       .limit(1)
 
     if (!existing) {
-      throw new NotFoundException("Không tìm thấy dịch vụ")
+      throw new NotFoundException("Không tìm thấy dịch vụ hoặc bạn không có quyền xóa")
     }
 
     await this.db
       .delete(partnerServicesTable)
-      .where(eq(partnerServicesTable.id, serviceId))
+      .where(
+        and(
+          eq(partnerServicesTable.id, serviceId),
+          eq(partnerServicesTable.partnerId, partnerId)
+        )
+      )
 
     // Also remove from catalog tables
     await this.db
@@ -771,15 +796,41 @@ export class StayeaPartnerService implements OnModuleInit {
       conditions.push(lte(partnerInventoryTable.date, endDate))
     }
 
-    return this.db
+    const rows = await this.db
       .select()
       .from(partnerInventoryTable)
       .where(and(...conditions))
       .orderBy(partnerInventoryTable.date)
+    const first = startDate || rows[0]?.date
+    const last = endDate || rows.at(-1)?.date
+    if (!first || !last) return rows
+    const from = calendarTime(first)
+    const to = calendarTime(last)
+    if (to < from || to - from > 366 * 86400000) {
+      if (!startDate && !endDate) {
+        const used = await occupiedUnits(this.db, serviceId, first, last)
+        return rows.map(row => ({ ...row, bookedSlots: row.bookedSlots + used(row.date) }))
+      }
+      throw new BadRequestException("Khoảng lịch không hợp lệ.")
+    }
+    const [svc] = await this.db.select().from(partnerServicesTable).where(eq(partnerServicesTable.id, serviceId)).limit(1)
+    if (!svc) return []
+    const used = await occupiedUnits(this.db, serviceId, first, last)
+    const fleet = svc.serviceType === "transport" ? await fleetCapacity(this.db, serviceId, svc.attributes.requiresVerifiedFleet === true) : svc.serviceType === "stay" ? await physicalCapacity(this.db, serviceId, svc.partnerId, first, last) : () => Infinity
+    const records = new Map(rows.map(row => [row.date, row]))
+    return Array.from({ length: (to - from) / 86400000 + 1 }, (_, i) => {
+      const date = new Date(from + i * 86400000).toISOString().slice(0, 10)
+      const row = records.get(date)
+      return { ...row, date, fleetCapacity: Number.isFinite(fleet(date)) ? fleet(date) : undefined, isAvailable: row?.isAvailable ?? true,
+        totalSlots: row?.totalSlots ?? Number((svc.attributes as any)?.totalUnits ?? (svc.attributes as any)?.capacity ?? 1),
+        bookedSlots: (row?.bookedSlots ?? 0) + used(date) }
+    })
   }
 
   async bulkUpdateInventory(partnerId: string, dto: BulkUpdateInventoryDto) {
-    const [service] = await this.db
+    return this.db.transaction(async tx => {
+      await lockSupply(tx, dto.serviceId)
+    const [service] = await tx
       .select()
       .from(partnerServicesTable)
       .where(
@@ -794,17 +845,35 @@ export class StayeaPartnerService implements OnModuleInit {
       throw new NotFoundException("Dịch vụ không tồn tại hoặc không thuộc đối tác")
     }
 
+    if (!dto.dates.length) return []
+    const dates = dto.dates.map(item => {
+      calendarTime(item.date)
+      return item.date
+    }).toSorted()
+    const used = await occupiedUnits(tx, dto.serviceId, dates[0]!, dates[dates.length - 1]!)
+    const existing = await tx.select({ date: partnerInventoryTable.date, bookedSlots: partnerInventoryTable.bookedSlots })
+      .from(partnerInventoryTable)
+      .where(and(eq(partnerInventoryTable.serviceId, dto.serviceId), inArray(partnerInventoryTable.date, dates)))
+    const externalBookings = new Map(existing.map(row => [row.date, row.bookedSlots]))
+    const defaultSlots = Number(service.attributes.totalUnits ?? service.attributes.capacity ?? 1)
     const results = []
     for (const item of dto.dates) {
+      const occupied = used(item.date) + (externalBookings.get(item.date) ?? 0)
+      if (item.totalSlots !== undefined && (!Number.isSafeInteger(item.totalSlots) || item.totalSlots < occupied)) {
+        throw new BadRequestException(`Số lượng mở bán ngày ${item.date} thấp hơn số lượng đã đặt hoặc không hợp lệ.`)
+      }
+      if (item.priceOverride != null && (!Number.isSafeInteger(item.priceOverride) || item.priceOverride <= 0)) {
+        throw new BadRequestException("Giá riêng theo ngày phải là số nguyên dương.")
+      }
       const invId = generateUid("inv")
-      const [upserted] = await this.db
+      const [upserted] = await tx
         .insert(partnerInventoryTable)
         .values({
           id: invId,
           partnerId,
           serviceId: dto.serviceId,
           date: item.date,
-          totalSlots: item.totalSlots ?? 1,
+          totalSlots: item.totalSlots ?? defaultSlots,
           bookedSlots: 0,
           isAvailable: item.isAvailable ?? true,
           priceOverride: item.priceOverride ? item.priceOverride.toString() : null,
@@ -831,6 +900,7 @@ export class StayeaPartnerService implements OnModuleInit {
     }
 
     return results
+    })
   }
 
   // ==========================================
@@ -851,27 +921,64 @@ export class StayeaPartnerService implements OnModuleInit {
     }
 
     // Validate start date: must not be in the past
-    const todayStr = new Date().toISOString().slice(0, 10)
+    const todayStr = businessDate()
     if (dto.startDate && dto.startDate < todayStr) {
       throw new BadRequestException(
         `Ngày bắt đầu dịch vụ ("${dto.startDate}") không thể ở trong quá khứ. Vui lòng chọn ngày từ hôm nay (${todayStr}) trở đi.`
       )
     }
 
-    const partner = await this.getProfileById(dto.partnerId)
+    return this.db.transaction(async tx => {
+    let targetPartnerId = dto.partnerId
+    let verifiedUnitPrice = Math.max(0, Number(dto.unitPrice) || 0)
+    const quantity = Math.max(1, Number(dto.quantity) || 1)
+    let verifiedTotalAmount = Math.max(0, Number(dto.totalAmount) || 0)
+
+    let dailyRental = false
+    if (dto.serviceId) {
+      const [service] = await tx
+        .select()
+        .from(partnerServicesTable)
+        .where(eq(partnerServicesTable.id, dto.serviceId))
+        .limit(1)
+      if (!service || service.serviceType !== dto.serviceType) throw new NotFoundException("Dịch vụ không tồn tại hoặc sai loại.")
+      if (!Number.isSafeInteger(quantity) || quantity < 1) throw new BadRequestException("Số lượng không hợp lệ.")
+      if (service.serviceType === "stay" || service.serviceType === "transport") {
+        dailyRental = service.serviceType === "transport" && /ngày|day/i.test(service.unit)
+        const supply = await checkSupply(tx, service.id, service.serviceType, dto.startDate, dto.endDate || dto.startDate, 1, quantity)
+        verifiedTotalAmount = supply.amount
+        verifiedUnitPrice = Number(service.price)
+        targetPartnerId = service.partnerId
+      } else {
+        targetPartnerId = service.partnerId
+        verifiedUnitPrice = Number(service.price)
+        let units = quantity
+        if (dto.startDate && dto.endDate) {
+          const ms = new Date(dto.endDate).getTime() - new Date(dto.startDate).getTime()
+          const diffDays = Math.round(ms / 86_400_000)
+          if (Number.isFinite(diffDays) && diffDays > 0) {
+            units = service.serviceType === "experience" ? quantity : diffDays * quantity
+          }
+        }
+        verifiedTotalAmount = verifiedUnitPrice * units
+      }
+    }
+
+    const partner = await this.getProfileById(targetPartnerId, tx)
     const orderId = generateUid("pord")
     const orderCode = `STY-ORD-${Date.now().toString().slice(-6)}-${randomUUID().slice(0, 4).toUpperCase()}`
 
-    const commissionRate = Number.parseFloat(partner.commissionRate || "10.00") / 100
-    const commissionAmount = Math.round(dto.totalAmount * commissionRate)
-    const partnerPayoutAmount = dto.totalAmount - commissionAmount
+    const vehicleDays = quantity * Math.max(1, (Date.parse(dto.endDate || dto.startDate) - Date.parse(dto.startDate)) / 86400000)
+    const commissionAmount = partnerCommission(partner, dailyRental, vehicleDays, verifiedTotalAmount)
 
-    const [order] = await this.db
+
+    const lines = dailyRental ? quantity : 1
+    const orders = await tx
       .insert(partnerOrdersTable)
-      .values({
-        id: orderId,
-        orderCode,
-        partnerId: dto.partnerId,
+      .values(Array.from({ length: lines }, (_, i) => ({
+        id: i === 0 ? orderId : generateUid("pord"),
+        orderCode: i === 0 ? orderCode : orderCode + "-" + (i + 1),
+        partnerId: partner.id,
         serviceId: dto.serviceId,
         customerName: dto.customerName,
         customerPhone: cleanPhone,
@@ -880,18 +987,19 @@ export class StayeaPartnerService implements OnModuleInit {
         serviceType: dto.serviceType,
         startDate: dto.startDate,
         endDate: dto.endDate || null,
-        quantity: dto.quantity || 1,
-        unitPrice: dto.unitPrice.toString(),
-        totalAmount: dto.totalAmount.toString(),
-        commissionAmount: commissionAmount.toString(),
-        partnerPayoutAmount: partnerPayoutAmount.toString(),
-        status: "pending_admin",
+        quantity: dailyRental ? 1 : quantity,
+        unitPrice: verifiedUnitPrice.toString(),
+        totalAmount: (verifiedTotalAmount / lines).toString(),
+        commissionAmount: (Math.round(commissionAmount * (i + 1) / lines) - Math.round(commissionAmount * i / lines)).toString(),
+        partnerPayoutAmount: (verifiedTotalAmount / lines - (Math.round(commissionAmount * (i + 1) / lines) - Math.round(commissionAmount * i / lines))).toString(),
+        status: "pending_admin" as const,
         source: dto.source || "direct_customer",
         adminNotes: dto.adminNotes || null,
-      })
+      })))
       .returning()
 
-    return order
+    return { ...orders[0]!, relatedOrderCodes: orders.slice(1).map(row => row.orderCode) }
+    })
   }
 
   /**
@@ -960,48 +1068,82 @@ export class StayeaPartnerService implements OnModuleInit {
    * Step 2: Admin approves order -> status becomes `sent_to_partner`
    */
   async adminApproveOrder(orderId: string, dto?: AdminApproveOrderDto) {
-    const [order] = await this.db
-      .select()
-      .from(partnerOrdersTable)
-      .where(eq(partnerOrdersTable.id, orderId))
-      .limit(1)
+    return this.db.transaction(async tx => {
+      const [order] = await tx
+        .select()
+        .from(partnerOrdersTable)
+        .where(eq(partnerOrdersTable.id, orderId))
+        .limit(1)
 
-    if (!order) {
-      throw new NotFoundException("Đơn hàng không tồn tại")
-    }
+      if (!order) {
+        throw new NotFoundException("Đơn hàng không tồn tại")
+      }
 
-    if (order.status !== "pending_admin") {
-      throw new BadRequestException(
-        `Không thể duyệt đơn này vì trạng thái hiện tại là: "${order.status}"`
-      )
-    }
+      if (order.status !== "pending_admin") {
+        throw new BadRequestException(
+          `Không thể duyệt đơn này vì trạng thái hiện tại là: "${order.status}"`
+        )
+      }
 
-    const [updated] = await this.db
-      .update(partnerOrdersTable)
-      .set({
-        status: "sent_to_partner",
-        ...(dto?.reassignPartnerId ? { partnerId: dto.reassignPartnerId } : {}),
-        adminNotes: dto?.adminNotes || order.adminNotes,
-      })
-      .where(eq(partnerOrdersTable.id, orderId))
-      .returning()
+      if (order.bookingId) {
+        const [booking] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).limit(1).for("update")
+        if (!booking || !["pending", "confirmed"].includes(booking.status)) throw new BadRequestException("Đơn đặt đã kết thúc.")
+        if (booking.paymentStatus !== "paid" && booking.paymentMethod !== "checkin") throw new BadRequestException("Đơn đang chờ thanh toán.")
+        const expiresAt = booking.details?.metadata?.expiresAt
+        if (booking.status === "pending" && typeof expiresAt === "string" && Date.parse(expiresAt) <= Date.now()) throw new BadRequestException("Đơn giữ chỗ đã hết hạn.")
+      }
 
-    if (order.bookingId) {
-      await this.db
-        .update(stayeaBookingsTable)
-        .set({ status: "confirmed", updatedAt: new Date() })
-        .where(eq(stayeaBookingsTable.id, order.bookingId))
-        .catch(() => {})
-    }
+      let targetPartnerId = order.partnerId
+      let commissionAmount = order.commissionAmount
+      let partnerPayoutAmount = order.partnerPayoutAmount
 
-    return updated
+      if (dto?.reassignPartnerId && dto.reassignPartnerId !== order.partnerId) {
+        const [owned] = await tx.select({ id: partnerServicesTable.id }).from(partnerServicesTable).where(eq(partnerServicesTable.id, order.serviceId)).limit(1)
+        if (owned) throw new BadRequestException("Đơn đã giữ chỗ theo dịch vụ cụ thể. Vui lòng đặt lại đúng dịch vụ khi đổi nhà cung cấp.")
+        const reassignedPartner = await this.getProfileById(dto.reassignPartnerId, tx)
+        if (reassignedPartner.status !== "approved") {
+          throw new BadRequestException("Đối tác được điều phối phải ở trạng thái đã duyệt (approved)")
+        }
+        targetPartnerId = reassignedPartner.id
+        const total = Number(order.totalAmount || 0)
+        const rate = Number.parseFloat(reassignedPartner.commissionRate || "10.00") / 100
+        const comm = Math.round(total * rate)
+        commissionAmount = comm.toString()
+        partnerPayoutAmount = (total - comm).toString()
+      }
+
+      const [updated] = await tx
+        .update(partnerOrdersTable)
+        .set({
+          status: "sent_to_partner",
+          partnerId: targetPartnerId,
+          commissionAmount,
+          partnerPayoutAmount,
+          adminNotes: dto?.adminNotes || order.adminNotes,
+        })
+        .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.status, "pending_admin")))
+        .returning()
+
+      if (!updated) throw new BadRequestException("Trạng thái đơn đã thay đổi.")
+
+      if (order.bookingId) {
+        await tx
+          .update(stayeaBookingsTable)
+          .set({ status: "confirmed", updatedAt: new Date() })
+          .where(eq(stayeaBookingsTable.id, order.bookingId))
+
+      }
+
+      return updated
+    })
   }
 
   /**
    * Step 2b: Admin cancels or rejects an order
    */
   async adminRejectOrder(orderId: string, reason?: string) {
-    const [order] = await this.db
+    return this.db.transaction(async tx => {
+    const [order] = await tx
       .select()
       .from(partnerOrdersTable)
       .where(eq(partnerOrdersTable.id, orderId))
@@ -1011,7 +1153,10 @@ export class StayeaPartnerService implements OnModuleInit {
       throw new NotFoundException("Đơn hàng không tồn tại")
     }
 
-    const [updated] = await this.db
+    if (!["pending_admin", "admin_approved", "sent_to_partner"].includes(order.status)) throw new BadRequestException("Đơn đã bắt đầu thực hiện hoặc đã kết thúc.")
+    const [linkedBooking] = order.bookingId ? await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).for("update") : []
+    if (linkedBooking && !["pending", "confirmed"].includes(linkedBooking.status)) throw new BadRequestException("Đơn đặt đã kết thúc.")
+    const [updated] = await tx
       .update(partnerOrdersTable)
       .set({
         status: "cancelled",
@@ -1019,18 +1164,21 @@ export class StayeaPartnerService implements OnModuleInit {
           ? `Admin từ chối đơn: ${reason}`
           : order.adminNotes || "Admin đã từ chối duyệt đơn.",
       })
-      .where(eq(partnerOrdersTable.id, orderId))
+      .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.status, order.status)))
       .returning()
+    if (!updated) throw new BadRequestException("Trạng thái đơn đã thay đổi.")
 
     if (order.bookingId) {
-      await this.db
+      await tx
         .update(stayeaBookingsTable)
         .set({ status: "cancelled", updatedAt: new Date() })
         .where(eq(stayeaBookingsTable.id, order.bookingId))
-        .catch(() => {})
+
     }
 
+    if (linkedBooking) await restoreRedemption(tx, linkedBooking)
     return updated
+    })
   }
 
   /**
@@ -1097,18 +1245,25 @@ export class StayeaPartnerService implements OnModuleInit {
    * Step 3: Partner accepts or rejects order
    */
   async partnerRespondOrder(
-    _partnerId: string,
+    partnerId: string,
     orderId: string,
     dto: PartnerOrderRespondDto
   ) {
-    // 1. Find the order by primary key id or order_code
-    const [order] = await this.db
+    if (!partnerId) {
+      throw new ForbiddenException("Không xác định được quyền đối tác")
+    }
+    return this.db.transaction(async tx => {
+    // 1. Find the order by primary key id or order_code scoped to partner
+    const [order] = await tx
       .select()
       .from(partnerOrdersTable)
       .where(
-        or(
-          eq(partnerOrdersTable.id, orderId),
-          eq(partnerOrdersTable.orderCode, orderId)
+        and(
+          eq(partnerOrdersTable.partnerId, partnerId),
+          or(
+            eq(partnerOrdersTable.id, orderId),
+            eq(partnerOrdersTable.orderCode, orderId)
+          )
         )
       )
       .limit(1)
@@ -1117,6 +1272,15 @@ export class StayeaPartnerService implements OnModuleInit {
       throw new NotFoundException("Đơn hàng không tồn tại hoặc không thuộc quyền quản lý")
     }
 
+    if (order.bookingId) {
+      const [booking] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).limit(1).for("update")
+      if (!booking || ["cancelled", "refunded", "completed"].includes(booking.status)) throw new BadRequestException("Đơn đã kết thúc.")
+      const expiry = (booking.details?.metadata as { expiresAt?: string })?.expiresAt
+      if (booking.status === "pending" && expiry && Date.parse(expiry) <= Date.now()) throw new BadRequestException("Đơn giữ chỗ đã hết hạn.")
+      if (dto.action === "accept" && booking.paymentStatus !== "paid" && booking.paymentMethod !== "checkin") {
+        throw new BadRequestException("Đơn đang chờ thanh toán.")
+      }
+    }
     // 2. Idempotency: if already accepted and action is accept, return smoothly
     if (dto.action === "accept" && (order.status === "partner_accepted" || order.status === "in_progress")) {
       return order
@@ -1130,7 +1294,7 @@ export class StayeaPartnerService implements OnModuleInit {
 
     if (dto.action === "reject") {
       const rejectReason = dto.note || "Đối tác báo hết phòng/xe"
-      const [updated] = await this.db
+      const [updated] = await tx
         .update(partnerOrdersTable)
         .set({
           // Rebound back to Admin Queue so the order is never trapped or lost!
@@ -1140,7 +1304,7 @@ export class StayeaPartnerService implements OnModuleInit {
           adminNotes: `⚠️ ĐỐI TÁC TỪ CHỐI (Lý do: "${rejectReason}"). Cần Admin đổi đối tác khác để điều phối lại!`,
           updatedAt: new Date(),
         })
-        .where(eq(partnerOrdersTable.id, order.id))
+        .where(and(eq(partnerOrdersTable.id, order.id), eq(partnerOrdersTable.status, order.status)))
         .returning()
 
       if (this.eventEmitter && updated) {
@@ -1156,19 +1320,29 @@ export class StayeaPartnerService implements OnModuleInit {
       return updated
     }
 
-    const [updated] = await this.db
+    const hasDriverInfo = Boolean(dto.driverName || dto.driverPhone || dto.vehiclePlate)
+    const driverText = hasDriverInfo
+      ? `Tài xế/Nhân viên: ${dto.driverName || "Đang cập nhật"}${dto.driverPhone ? ` (${dto.driverPhone})` : ""}${dto.vehiclePlate ? ` · Biển số: ${dto.vehiclePlate}` : ""}`
+      : null
+    const mergedPartnerNotes =
+      [dto.note, driverText].filter(Boolean).join(" | ") ||
+      order.partnerNotes ||
+      "Đối tác đã tiếp nhận đơn và sẵn sàng phục vụ."
+
+    const [updated] = await tx
       .update(partnerOrdersTable)
       .set({
         status: "partner_accepted",
-        partnerNotes: dto.note || order.partnerNotes || "Đối tác đã tiếp nhận đơn và sẵn sàng phục vụ.",
+        partnerNotes: mergedPartnerNotes,
         rejectionReason: null,
         updatedAt: new Date(),
       })
-      .where(eq(partnerOrdersTable.id, order.id))
+      .where(and(eq(partnerOrdersTable.id, order.id), eq(partnerOrdersTable.status, order.status)))
       .returning()
 
+    if (!updated) throw new BadRequestException("Trạng thái đơn đã thay đổi.")
     // Increment partner completed/accepted order counter
-    await this.db
+    await tx
       .update(partnerProfilesTable)
       .set({
         totalOrders: sql`${partnerProfilesTable.totalOrders} + 1`,
@@ -1176,11 +1350,33 @@ export class StayeaPartnerService implements OnModuleInit {
       .where(eq(partnerProfilesTable.id, order.partnerId))
 
     if (order.bookingId) {
-      await this.db
-        .update(stayeaBookingsTable)
-        .set({ status: "confirmed", updatedAt: new Date() })
-        .where(eq(stayeaBookingsTable.id, order.bookingId))
-        .catch(() => {})
+      if (hasDriverInfo) {
+        const [existingBooking] = await tx
+          .select({ details: stayeaBookingsTable.details })
+          .from(stayeaBookingsTable)
+          .where(eq(stayeaBookingsTable.id, order.bookingId))
+          .limit(1)
+        const nextDetails = {
+          ...((existingBooking?.details as Record<string, any>) || {}),
+          driverInfo: {
+            driverName: dto.driverName || null,
+            driverPhone: dto.driverPhone || null,
+            vehiclePlate: dto.vehiclePlate || null,
+            assignedAt: new Date().toISOString(),
+          },
+        }
+        await tx
+          .update(stayeaBookingsTable)
+          .set({ status: "confirmed", details: nextDetails as any, updatedAt: new Date() })
+          .where(eq(stayeaBookingsTable.id, order.bookingId))
+
+      } else {
+        await tx
+          .update(stayeaBookingsTable)
+          .set({ status: "confirmed", updatedAt: new Date() })
+          .where(eq(stayeaBookingsTable.id, order.bookingId))
+
+      }
     }
 
     if (this.eventEmitter && updated) {
@@ -1190,43 +1386,42 @@ export class StayeaPartnerService implements OnModuleInit {
         partnerId: order.partnerId,
         status: updated.status,
         bookingId: order.bookingId,
+        driverInfo: hasDriverInfo
+          ? {
+              driverName: dto.driverName || null,
+              driverPhone: dto.driverPhone || null,
+              vehiclePlate: dto.vehiclePlate || null,
+            }
+          : null,
       })
     }
 
     return updated
+    })
   }
 
   /**
    * Step 4: Admin or Partner marks order completed
    */
   async completeOrder(orderId: string) {
-    const [order] = await this.db
-      .select()
-      .from(partnerOrdersTable)
-      .where(eq(partnerOrdersTable.id, orderId))
-      .limit(1)
-
-    if (!order) {
-      throw new NotFoundException("Đơn hàng không tồn tại")
-    }
-
-    const [updated] = await this.db
-      .update(partnerOrdersTable)
-      .set({
-        status: "completed",
-      })
-      .where(eq(partnerOrdersTable.id, orderId))
-      .returning()
-
-    if (order.bookingId) {
-      await this.db
-        .update(stayeaBookingsTable)
-        .set({ status: "completed", updatedAt: new Date() })
-        .where(eq(stayeaBookingsTable.id, order.bookingId))
-        .catch(() => {})
-    }
-
-    return updated
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.id, orderId)).limit(1)
+      if (!current) throw new NotFoundException("Đơn hàng không tồn tại")
+      if (current.status === "completed") return current
+      const [service] = await tx.select().from(partnerServicesTable).where(eq(partnerServicesTable.id, current.serviceId)).limit(1)
+      if (service?.serviceType === "transport" && /ngày|day/i.test(service.unit)) {
+        throw new BadRequestException("Ghi nhận trả xe trong sổ bàn giao trước khi tất toán.")
+      }
+      if (current.bookingId) {
+        const [booking] = await tx.update(stayeaBookingsTable).set({ status: "completed", updatedAt: new Date() })
+          .where(and(eq(stayeaBookingsTable.id, current.bookingId), eq(stayeaBookingsTable.status, "confirmed"))).returning()
+        if (!booking) throw new BadRequestException("Đơn đặt chưa xác nhận hoặc đã kết thúc.")
+      }
+      const [updated] = await tx.update(partnerOrdersTable).set({ status: "completed" })
+        .where(and(eq(partnerOrdersTable.id, orderId), inArray(partnerOrdersTable.status, ["partner_accepted", "in_progress"]))).returning()
+      if (!updated) throw new BadRequestException("Chỉ hoàn tất đơn đã được đối tác tiếp nhận.")
+      return updated
+    })
   }
 
   // ==========================================

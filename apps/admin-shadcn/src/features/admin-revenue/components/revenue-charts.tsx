@@ -102,8 +102,7 @@ export function RevenueCharts({
                 <YAxis
                   axisLine={false}
                   tickLine={false}
-                  domain={[0, 50]}
-                  ticks={[0, 10, 20, 30, 40, 50]}
+                  domain={[0, "auto"]}
                   tick={{ fill: "#94a3b8", fontSize: 11 }}
                   tickFormatter={(val) => (val === 0 ? "0" : `${val}M`)}
                   dx={-4}

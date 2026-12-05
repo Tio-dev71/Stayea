@@ -1,10 +1,13 @@
 "use client"
 
 import Image from "next/image"
-import Link from "next/link"
-import { ArrowRight } from "lucide-react"
+import { ArrowRight, Sparkles } from "lucide-react"
 
-export function PackageCustomBanner() {
+interface PackageCustomBannerProps {
+  readonly onOpenBuilder?: () => void
+}
+
+export function PackageCustomBanner({ onOpenBuilder }: PackageCustomBannerProps = {}) {
   return (
     <div className="relative w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-slate-200/80 shadow-[0_4px_24px_rgba(0,0,0,0.04)] bg-gradient-to-r from-emerald-50/60 via-white/80 to-teal-50/60 p-6 sm:p-8 lg:p-10 my-10">
       {/* Background Tropical Palms Overlay */}
@@ -22,22 +25,27 @@ export function PackageCustomBanner() {
       {/* Content */}
       <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
         <div className="max-w-2xl space-y-2">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Tự ghép Combo — Giảm ngay 10% trọn gói</span>
+          </div>
           <h3 className="font-sans text-xl sm:text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
-            Bạn cần một hành trình riêng?
+            Tự thiết kế Combo Phú Quốc theo lịch trình riêng
           </h3>
           <p className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-            Đội ngũ Stayea sẵn sàng thiết kế hành trình theo nhu cầu, ngân sách và sở thích của bạn.
+            Chọn Villa/Resort, Xe đón Sân bay PQC và Tour Cano 4 đảo trong 1 đơn hàng duy nhất để nhận ưu đãi gói tự động 10%.
           </p>
         </div>
 
         <div className="shrink-0">
-          <Link
-            href="#contact"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0c3b40] hover:bg-[#072528] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all hover:shadow active:scale-95"
+          <button
+            type="button"
+            onClick={onOpenBuilder}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#0c3b40] hover:bg-[#072528] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all hover:shadow active:scale-95 cursor-pointer"
           >
-            <span>Liên hệ tư vấn</span>
+            <span>Thiết kế Combo ngay</span>
             <ArrowRight className="w-4 h-4" />
-          </Link>
+          </button>
         </div>
       </div>
     </div>

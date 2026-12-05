@@ -21,21 +21,11 @@ interface RevenueOrdersTableProps {
   onActionClick?: (order: RevenueOrderItem, action: string) => void
 }
 
-type TabType = "recent-orders" | "partner-payouts" | "refunds" | "reconciliation"
-
-const TABS: { id: TabType; label: string }[] = [
-  { id: "recent-orders", label: "Đơn hàng gần đây" },
-  { id: "partner-payouts", label: "Thanh toán đối tác" },
-  { id: "refunds", label: "Hoàn tiền/ Hủy đơn" },
-  { id: "reconciliation", label: "Đối soát doanh thu" },
-]
-
 export function RevenueOrdersTable({
   orders = MOCK_REVENUE_ORDERS,
   onViewAll,
   onActionClick,
 }: RevenueOrdersTableProps) {
-  const [activeTab, setActiveTab] = useState<TabType>("recent-orders")
   const [currentPage, setCurrentPage] = useState(1)
   const [itemsPerPage, setItemsPerPage] = useState(5)
   const [activeActionMenu, setActiveActionMenu] = useState<string | null>(null)
@@ -45,23 +35,7 @@ export function RevenueOrdersTable({
       {/* 1. Header Tabs Bar */}
       <div className="p-4 sm:p-5 pb-3 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          {TABS.map((tab) => {
-            const isActive = activeTab === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
-                  isActive
-                    ? "bg-[#e8f7ee] text-[#007a48] shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-                }`}
-              >
-                {tab.label}
-              </button>
-            )
-          })}
+          <h2 className="font-semibold">Đơn hàng gần đây</h2>
         </div>
 
         <button
@@ -80,7 +54,7 @@ export function RevenueOrdersTable({
           <thead>
             <tr className="border-b border-slate-100 bg-slate-50/50 text-slate-500 font-medium">
               <th className="py-3 px-4 font-semibold">Mã đơn hàng</th>
-              <th className="py-3 px-4 font-semibold">Trải nghiệm / Tour</th>
+              <th className="py-3 px-4 font-semibold">Dịch vụ</th>
               <th className="py-3 px-4 font-semibold">Khách hàng</th>
               <th className="py-3 px-4 font-semibold">Ngày đặt</th>
               <th className="py-3 px-4 font-semibold">Tổng tiền</th>
@@ -97,7 +71,7 @@ export function RevenueOrdersTable({
                 </td>
               </tr>
             ) : (
-              orders.map((order) => {
+              orders.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage).map((order) => {
                 const isPaid = order.status === "paid"
                 return (
                   <tr
@@ -231,7 +205,7 @@ export function RevenueOrdersTable({
           {/* Count string */}
           <div>
             <span>
-              Hiển thị {Math.min(1, orders.length)} - {Math.min(itemsPerPage, orders.length)} của {orders.length} đơn hàng
+              Hiển thị {(currentPage - 1) * itemsPerPage + 1} - {Math.min(currentPage * itemsPerPage, orders.length)} của {orders.length} đơn hàng
             </span>
           </div>
 
@@ -253,12 +227,13 @@ export function RevenueOrdersTable({
                 type="button"
                 className="w-7 h-7 rounded-lg text-xs font-semibold flex items-center justify-center bg-[#007a48] text-white"
               >
-                1
+                {currentPage}
               </button>
 
               <button
                 type="button"
-                disabled
+                disabled={currentPage * itemsPerPage >= orders.length}
+                onClick={() => setCurrentPage(p => p + 1)}
                 aria-label="Trang sau"
                 className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center text-slate-500 hover:bg-slate-50 disabled:opacity-40 transition-colors"
               >
@@ -270,7 +245,7 @@ export function RevenueOrdersTable({
             <div className="relative">
               <select
                 value={itemsPerPage}
-                onChange={(e) => setItemsPerPage(Number(e.target.value))}
+                onChange={(e) => { setItemsPerPage(Number(e.target.value)); setCurrentPage(1) }}
                 className="appearance-none bg-white hover:bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 pr-7 text-xs font-medium text-slate-700 focus:outline-none focus:ring-1 focus:ring-emerald-500 cursor-pointer shadow-2xs"
               >
                 <option value={5}>5 / trang</option>

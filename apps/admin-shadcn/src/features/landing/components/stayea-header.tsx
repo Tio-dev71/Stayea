@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import Link from "next/link"
-import { LayoutDashboard, ChevronDown, ArrowRight, Menu, X, Search, Bell, User, LogOut, Settings, Heart, Calendar, Gift, Crown, CreditCard, CheckCircle2, Clock } from "lucide-react"
+import { LayoutDashboard, ChevronDown, ArrowRight, Menu, X, Search, Bell, User, LogOut, Settings, Heart, Calendar, Gift, Crown, CreditCard, CheckCircle2, Clock, Ticket } from "lucide-react"
 import Image from "next/image"
 import { NAV_ITEMS } from "@/features/landing/data/stayea-mock-data"
 import { StayMegaMenu } from "./stay-mega-menu"
@@ -11,6 +11,7 @@ import { TransportMegaMenu } from "./transport-mega-menu"
 import { ExploreMegaMenu } from "./explore-mega-menu"
 import { DealsMegaMenu } from "./deals-mega-menu"
 import { PackageMegaMenu } from "./package-mega-menu"
+import { BookingLookupModal } from "./booking-lookup-modal"
 import { stayeaApi } from "@/lib/stayea-api-service"
 
 export interface NotificationItem {
@@ -93,6 +94,7 @@ export function StayeaHeader({
   const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false)
   const [userDropdownOpen, setUserDropdownOpen] = React.useState(false)
   const [notificationOpen, setNotificationOpen] = React.useState(false)
+  const [lookupModalOpen, setLookupModalOpen] = React.useState(false)
   const userMenuRef = React.useRef<HTMLDivElement | null>(null)
   const notifMenuRef = React.useRef<HTMLDivElement | null>(null)
 
@@ -376,6 +378,17 @@ export function StayeaHeader({
 
         {/* Header Right Actions */}
         <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Quick Ticket Lookup Button */}
+          <button
+            type="button"
+            onClick={() => setLookupModalOpen(true)}
+            title="Tra cứu mã đặt chỗ & E-Ticket QR"
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:text-[#0c3b40] hover:bg-slate-50 rounded-lg border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+          >
+            <Ticket className="w-3.5 h-3.5 text-[#0c3b40]" />
+            <span>Tra cứu vé</span>
+          </button>
+
           {/* Search Button */}
           <button
             type="button"
@@ -729,9 +742,25 @@ export function StayeaHeader({
                 {item.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false)
+                setLookupModalOpen(true)
+              }}
+              className="mt-1 flex items-center gap-2 px-3 py-2 text-sm font-semibold text-[#0c3b40] bg-emerald-50/70 rounded-lg border border-emerald-200"
+            >
+              <Ticket className="w-4 h-4" />
+              <span>Tra cứu vé & đơn đặt chỗ</span>
+            </button>
           </div>
         </div>
       )}
+
+      <BookingLookupModal
+        open={lookupModalOpen}
+        onClose={() => setLookupModalOpen(false)}
+      />
     </header>
   )
 }

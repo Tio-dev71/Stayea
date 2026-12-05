@@ -1,14 +1,17 @@
 "use client"
 
+import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
 import Image from "next/image"
-import { LayoutGrid, List, ChevronDown, Check, X } from "lucide-react"
+import { LayoutGrid, List, ChevronDown, X, Car, Clock, CheckCircle2, MapPin, Ticket } from "lucide-react"
 import { TransportHero } from "./transport-hero"
+import type { InstantTransportQuoteSelection } from "./transport-hero"
 import { TransportServiceTabs } from "./transport-service-tabs"
 import { TransportFilterSidebar } from "./transport-filter-sidebar"
 import type { TransportFilterState } from "./transport-filter-sidebar"
 import { TransportCard } from "./transport-card"
 import { TransportAdvisoryBanners } from "./transport-advisory-banners"
+import { BookingLookupModal } from "./booking-lookup-modal"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import type { TransportItem } from "@/features/landing/data/stayea-mock-data"
 
@@ -28,6 +31,7 @@ interface TransportListingPageProps {
 }
 
 export function TransportListingPage({ onNavigate, initialTab }: TransportListingPageProps = {}) {
+  const submitBooking = useBookingSubmission()
   const handleViewDetail = React.useCallback((item: TransportItem) => {
     onNavigate?.("service-detail", undefined, { type: "transport", item })
   }, [onNavigate])
@@ -79,7 +83,149 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   const [sortBy, setSortBy] = React.useState<string>("popular")
   const [itemsPerPage, setItemsPerPage] = React.useState<number>(12)
   const [selectedTransport, setSelectedTransport] = React.useState<TransportItem | null>(null)
-  const [showBookingSuccess, setShowBookingSuccess] = React.useState<boolean>(false)
+  const [selectedQuoteBooking, setSelectedQuoteBooking] = React.useState<InstantTransportQuoteSelection | null>(null)
+  const [popularRoutes, setPopularRoutes] = React.useState<any[]>([])
+  const [lookupModalOpen, setLookupModalOpen] = React.useState(false)
+
+  // Quick booking modal state (both route-quote & catalog vehicle)
+  const [guestName, setGuestName] = React.useState("")
+  const [guestPhone, setGuestPhone] = React.useState("")
+  const [guestEmail, setGuestEmail] = React.useState("")
+  const [guestFlightNumber, setGuestFlightNumber] = React.useState("")
+  const [guestPaymentMethod, setGuestPaymentMethod] = React.useState<"vietqr" | "checkin">("vietqr")
+  const [isSubmittingTransport, setIsSubmittingTransport] = React.useState(false)
+  const [transportBookingResult, setTransportBookingResult] = React.useState<{
+    bookingCode: string
+    qrCodeUrl?: string
+    totalAmount: number
+    title: string
+  } | null>(null)
+  const [transportBookingError, setTransportBookingError] = React.useState<string | null>(null)
+
+  React.useEffect(() => {
+    stayeaApi.getTransportRoutes().then((res) => {
+      if (res?.popularRoutes) setPopularRoutes(res.popularRoutes)
+    }).catch(() => {})
+    stayeaApi.getProfile().then((u) => {
+      if (u) {
+        if (u.displayName || u.name) setGuestName(u.displayName || u.name)
+        if (u.phone) setGuestPhone(u.phone)
+        if (u.email) setGuestEmail(u.email)
+      }
+    }).catch(() => {})
+  }, [])
+
+  const openQuickRouteBook = (quote: InstantTransportQuoteSelection) => {
+    setSelectedTransport(null)
+    setTransportBookingResult(null)
+    setTransportBookingError(null)
+    setSelectedQuoteBooking(quote)
+  }
+
+  const handleSelectPopularRoute = async (
+    route: any,
+    vehicleType: "sedan_4" | "suv_7" | "limousine_16"
+  ) => {
+    const pickupZone = route.pickupZone?.id || "pqc_airport"
+    const dropoffZone = route.dropoffZone?.id || "duong_dong"
+    const pickupDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    const liveQuote = await stayeaApi.quoteTransport({
+      pickupZone,
+      dropoffZone,
+      vehicleType,
+      tripType: "one_way",
+      pickupTime: "14:00",
+    })
+    openQuickRouteBook({
+      pickupZone,
+      pickupLabel: route.pickupZone?.label || route.pickupZone?.shortLabel || pickupZone,
+      dropoffZone,
+      dropoffLabel: route.dropoffZone?.label || route.dropoffZone?.shortLabel || dropoffZone,
+      vehicleType,
+      vehicleLabel:
+        vehicleType === "sedan_4"
+          ? "Xe 4 chỗ Sedan"
+          : vehicleType === "suv_7"
+            ? "Xe 7 chỗ SUV/MPV"
+            : "Xe 16 chỗ Transit/Solati",
+      tripType: "one_way",
+      pickupDate,
+      pickupTime: "14:00",
+      distanceKm: liveQuote?.distanceKm ?? route.distanceKm,
+      estimatedDurationMin: liveQuote?.estimatedDurationMin ?? route.durationMin,
+      finalAmount: liveQuote?.finalAmount ?? route.fares[vehicleType],
+      nightSurcharge: liveQuote?.nightSurcharge ?? 0,
+      roundTripDiscount: liveQuote?.roundTripDiscount ?? 0,
+    })
+  }
+
+  const handleConfirmTransportBooking = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!selectedQuoteBooking && !selectedTransport) return
+    setIsSubmittingTransport(true)
+    setTransportBookingError(null)
+    try {
+      const bookingTitle = selectedQuoteBooking
+        ? `${selectedQuoteBooking.pickupLabel} → ${selectedQuoteBooking.dropoffLabel} (${selectedQuoteBooking.vehicleLabel})`
+        : selectedTransport!.title
+      const bookingDestination = selectedQuoteBooking
+        ? selectedQuoteBooking.dropoffLabel
+        : selectedTransport!.location || "Phú Quốc"
+      const pickupDate =
+        selectedQuoteBooking?.pickupDate || new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+      const totalAmount = selectedQuoteBooking
+        ? selectedQuoteBooking.finalAmount
+        : selectedTransport!.price
+
+      const res = await submitBooking({
+        bookingType: "transport",
+        title: bookingTitle,
+        destination: bookingDestination,
+        startDate: pickupDate,
+        endDate: pickupDate,
+        guestCount: selectedQuoteBooking?.vehicleType === "limousine_16" ? 10 : selectedQuoteBooking?.vehicleType === "suv_7" ? 5 : 2,
+        totalAmount,
+        paymentMethod: guestPaymentMethod,
+        details: {
+          serviceId: selectedTransport?.id,
+          flightNumber: guestFlightNumber.trim() || undefined,
+          transportQuote: selectedQuoteBooking
+            ? {
+                pickupZone: selectedQuoteBooking.pickupZone,
+                dropoffZone: selectedQuoteBooking.dropoffZone,
+                vehicleType: selectedQuoteBooking.vehicleType,
+                tripType: selectedQuoteBooking.tripType,
+                pickupTime: selectedQuoteBooking.pickupTime,
+                flightNumber: guestFlightNumber.trim() || undefined,
+              }
+            : undefined,
+          contactInfo: {
+            fullName: guestName.trim(),
+            phone: guestPhone.trim(),
+            email: guestEmail.trim(),
+            note: guestFlightNumber.trim()
+              ? `Chuyến bay/Giờ đón: ${guestFlightNumber.trim()}`
+              : undefined,
+          },
+        },
+      })
+
+      if (res.success) {
+        setTransportBookingResult({
+          bookingCode: res.bookingCode,
+          qrCodeUrl: res.transfer?.qrCodeUrl,
+          totalAmount: res.totalAmount,
+          title: bookingTitle,
+        })
+      } else {
+        setTransportBookingError(res.message || "Không thể đặt xe lúc này. Vui lòng thử lại.")
+      }
+    } catch (err: any) {
+      setTransportBookingError(err?.message || "Đã xảy ra lỗi khi gửi yêu cầu đặt xe.")
+    } finally {
+      setIsSubmittingTransport(false)
+    }
+  }
 
   const [filters, setFilters] = React.useState<TransportFilterState>(INITIAL_FILTERS)
 
@@ -155,9 +301,12 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
 
   return (
     <div className="w-full bg-[#f8fafc] min-h-screen pb-20">
-      {/* 1. Hero Section with Floating Search Widget */}
+      {/* 1. Hero Section with Instant Route Quote Engine */}
       <TransportHero
-        onSearch={({ pickup }) => {
+        onSearch={({ pickup, serviceType }) => {
+          if (serviceType === "Đưa đón sân bay") {
+            handleTabChange("airport-transfer")
+          }
           if (pickup.includes("Sân bay")) {
             setFilters((prev) => ({
               ...prev,
@@ -165,10 +314,98 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
             }))
           }
         }}
+        onQuickQuoteBook={openQuickRouteBook}
+        onOpenLookup={() => setLookupModalOpen(true)}
       />
 
       {/* 2. Main Container */}
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        {/* Transparent Fixed Route Fare Matrix (taxinoibai.net pattern) */}
+        {popularRoutes.length > 0 && (
+          <div className="mb-8 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-slate-50/70">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+                  <Car className="w-4 h-4 text-[#0c3b40]" />
+                  <span>Bảng giá niêm yết theo tuyến Phú Quốc</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Giá trọn gói 1 chiều (đã bao gồm phí cầu đường & sân bay). Bấm trực tiếp vào mức giá để đặt nhanh trong 15 giây.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLookupModalOpen(true)}
+                className="self-start sm:self-center inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-[#0c3b40]"
+              >
+                <Ticket className="w-3.5 h-3.5" />
+                <span>Tra cứu mã đặt xe</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wider text-slate-500 bg-slate-50/40">
+                    <th className="py-3 px-4 font-bold">Tuyến đường di chuyển</th>
+                    <th className="py-3 px-3 font-bold text-center">Quãng đường</th>
+                    <th className="py-3 px-3 font-bold text-right">Xe 4 chỗ</th>
+                    <th className="py-3 px-3 font-bold text-right">Xe 7 chỗ</th>
+                    <th className="py-3 px-4 font-bold text-right">Xe 16 chỗ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {popularRoutes.slice(0, 7).map((route) => {
+                    const routeKey = `${route.pickupZone?.id}-${route.dropoffZone?.id}`
+                    return (
+                      <tr key={routeKey} className="hover:bg-slate-50/80 transition-colors">
+                        <td className="py-3 px-4 font-semibold text-slate-800">
+                          <div className="flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                            <span>
+                              {route.pickupZone?.shortLabel} ↔ {route.dropoffZone?.shortLabel}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 px-3 text-center text-slate-500">
+                          ~{route.distanceKm} km · {route.durationMin}p
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPopularRoute(route, "sedan_4")}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-[#0c3b40] text-[#0c3b40] hover:text-white font-bold transition-colors"
+                          >
+                            {Number(route.fares?.sedan_4 || 0).toLocaleString("vi-VN")} đ
+                          </button>
+                        </td>
+                        <td className="py-3 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPopularRoute(route, "suv_7")}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-[#0c3b40] text-[#0c3b40] hover:text-white font-bold transition-colors"
+                          >
+                            {Number(route.fares?.suv_7 || 0).toLocaleString("vi-VN")} đ
+                          </button>
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectPopularRoute(route, "limousine_16")}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-[#0A2239] text-slate-800 hover:text-white font-bold transition-colors"
+                          >
+                            {Number(route.fares?.limousine_16 || 0).toLocaleString("vi-VN")} đ
+                          </button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* Horizontal Service Tabs Pills */}
         <TransportServiceTabs
           activeTab={activeTab}
@@ -342,94 +579,233 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
         </div>
       </div>
 
-      {/* Detail / Booking Modal */}
-      {selectedTransport && (
+      {/* Unified 1-Step Transport Quick Booking Modal (Route Quote or Fleet Vehicle) */}
+      {(selectedQuoteBooking || selectedTransport) && (
         <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 relative animate-in fade-in zoom-in-95 duration-200">
             <button
               type="button"
               onClick={() => {
                 setSelectedTransport(null)
-                setShowBookingSuccess(false)
+                setSelectedQuoteBooking(null)
+                setTransportBookingResult(null)
+                setTransportBookingError(null)
               }}
-              className="absolute top-4 right-4 z-10 w-8 h-8 rounded-full bg-white/80 backdrop-blur-xs flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-white shadow-xs"
+              aria-label="Đóng hộp thoại đặt xe"
+              className="absolute top-4 right-4 z-10 w-8 h-8 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-200 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="aspect-[16/9] w-full overflow-hidden relative">
-              <Image
-                src={selectedTransport.imageUrl}
-                alt={selectedTransport.title}
-                fill
-                unoptimized
-                className="object-cover"
-              />
-              {selectedTransport.badge && (
-                <span
-                  className={`absolute top-4 left-4 px-2.5 py-1 rounded-md text-xs font-bold uppercase shadow-xs ${selectedTransport.badge.bgClass}`}
-                >
-                  {selectedTransport.badge.text}
-                </span>
-              )}
-            </div>
-
-            <div className="p-6">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-semibold text-teal-700 bg-teal-50 px-2.5 py-1 rounded-full">
-                  {selectedTransport.serviceType}
-                </span>
-                <span className="text-xs font-medium text-slate-500">
-                  {selectedTransport.location}
-                </span>
-              </div>
-
-              <h3 className="text-xl font-bold text-slate-900 mb-2">
-                {selectedTransport.title}
-              </h3>
-
-              <p className="text-xs text-slate-600 leading-relaxed mb-4">
-                {selectedTransport.description}
-              </p>
-
-              <div className="flex items-center justify-between p-3.5 rounded-2xl bg-slate-50 border border-slate-100 mb-5">
+            {transportBookingResult ? (
+              <div className="p-6 text-center space-y-4">
+                <div className="w-14 h-14 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+                  <CheckCircle2 className="w-7 h-7" />
+                </div>
                 <div>
-                  <div className="text-[11px] text-slate-400 font-medium">Giá trọn gói</div>
-                  <div className="text-lg font-extrabold text-slate-900">
-                    {selectedTransport.priceDisplay}{" "}
-                    <span className="text-xs font-normal text-slate-500">
-                      {selectedTransport.priceUnit}
+                  <h3 className="text-lg font-extrabold text-slate-900">Đã ghi nhận yêu cầu đặt xe</h3>
+                  <p className="text-xs text-slate-600 mt-1">{transportBookingResult.title}</p>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs space-y-1.5 text-left">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Mã đặt xe:</span>
+                    <span className="font-mono font-extrabold text-[#0c3b40]">{transportBookingResult.bookingCode}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Tổng chi phí:</span>
+                    <span className="font-extrabold text-slate-900">
+                      {Number(transportBookingResult.totalAmount).toLocaleString("vi-VN")} đ
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Thanh toán:</span>
+                    <span className="font-semibold text-slate-800">
+                      {guestPaymentMethod === "vietqr" ? "Chuyển khoản VietQR" : "Trả tiền mặt cho tài xế"}
                     </span>
                   </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-xs font-bold text-amber-500">
-                    ★ {selectedTransport.rating} / 5.0
+
+                {transportBookingResult.qrCodeUrl && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
+                    <p className="text-[11px] font-bold text-emerald-900">Quét mã VietQR để xác nhận giữ xe ngay</p>
+                    <img
+                      src={transportBookingResult.qrCodeUrl}
+                      alt="VietQR đặt xe STAYEA"
+                      className="w-40 h-auto mx-auto rounded-xl bg-white p-1.5 border border-emerald-200"
+                    />
                   </div>
-                  <div className="text-[11px] text-slate-400">
-                    ({selectedTransport.reviewsCount} đánh giá)
-                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedQuoteBooking(null)
+                      setSelectedTransport(null)
+                      setLookupModalOpen(true)
+                    }}
+                    className="flex-1 h-10 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white text-xs font-bold flex items-center justify-center gap-1.5"
+                  >
+                    <Ticket className="w-4 h-4" />
+                    <span>Mở E-Ticket QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedQuoteBooking(null)
+                      setSelectedTransport(null)
+                    }}
+                    className="h-10 px-4 rounded-xl border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Đóng
+                  </button>
                 </div>
               </div>
-
-              {showBookingSuccess ? (
-                <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-teal-800 flex items-center gap-2.5 text-xs font-semibold">
-                  <Check className="w-5 h-5 text-teal-600 shrink-0" />
-                  <span>Yêu cầu đặt xe đã được gửi! Chuyên viên STAYEA sẽ liên hệ bạn ngay.</span>
+            ) : (
+              <form onSubmit={handleConfirmTransportBooking} className="p-6 space-y-4">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-teal-700 bg-teal-50 px-2.5 py-0.5 rounded-full">
+                    <Car className="w-3.5 h-3.5" />
+                    <span>{selectedQuoteBooking ? "Đặt xe trọn gói theo tuyến" : selectedTransport?.serviceType}</span>
+                  </span>
+                  <h3 className="text-lg font-bold text-slate-900 mt-2">
+                    {selectedQuoteBooking
+                      ? `${selectedQuoteBooking.pickupLabel} → ${selectedQuoteBooking.dropoffLabel}`
+                      : selectedTransport?.title}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {selectedQuoteBooking
+                      ? `${selectedQuoteBooking.vehicleLabel} · ${selectedQuoteBooking.tripType === "round_trip" ? "Khứ hồi (-10%)" : "1 chiều"} · ${selectedQuoteBooking.pickupDate} lúc ${selectedQuoteBooking.pickupTime}`
+                      : selectedTransport?.location}
+                  </p>
                 </div>
-              ) : (
+
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+                  <div>
+                    <div className="text-[11px] text-slate-500">Giá trọn gói (không phụ thu)</div>
+                    <div className="text-xl font-extrabold text-[#0c3b40]">
+                      {Number(
+                        selectedQuoteBooking ? selectedQuoteBooking.finalAmount : selectedTransport?.price || 0
+                      ).toLocaleString("vi-VN")}{" "}
+                      đ
+                    </div>
+                  </div>
+                  {selectedQuoteBooking && (
+                    <div className="text-right text-[11px] text-slate-500">
+                      <div>~{selectedQuoteBooking.distanceKm} km</div>
+                      <div>~{selectedQuoteBooking.estimatedDurationMin} phút</div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Họ và tên *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={guestName}
+                        onChange={(e) => setGuestName(e.target.value)}
+                        placeholder="Nguyễn Văn An"
+                        className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Số điện thoại đón *
+                      </label>
+                      <input
+                        type="tel"
+                        required
+                        value={guestPhone}
+                        onChange={(e) => setGuestPhone(e.target.value)}
+                        placeholder="0912 345 678"
+                        className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Email nhận vé QR
+                      </label>
+                      <input
+                        type="email"
+                        value={guestEmail}
+                        onChange={(e) => setGuestEmail(e.target.value)}
+                        placeholder="email@example.com"
+                        className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                        Số hiệu chuyến bay / Điểm đón cụ thể
+                      </label>
+                      <input
+                        type="text"
+                        value={guestFlightNumber}
+                        onChange={(e) => setGuestFlightNumber(e.target.value)}
+                        placeholder="VD: VN1823 / Cổng ra B"
+                        className="w-full text-xs border border-slate-200 rounded-xl px-3 py-2 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2 pt-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setGuestPaymentMethod("vietqr")}
+                      className={`p-2.5 rounded-xl border font-semibold transition-all ${
+                        guestPaymentMethod === "vietqr"
+                          ? "border-[#0c3b40] bg-[#0c3b40]/5 text-[#0c3b40]"
+                          : "border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      Chuyển khoản VietQR
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGuestPaymentMethod("checkin")}
+                      className={`p-2.5 rounded-xl border font-semibold transition-all ${
+                        guestPaymentMethod === "checkin"
+                          ? "border-[#0c3b40] bg-[#0c3b40]/5 text-[#0c3b40]"
+                          : "border-slate-200 text-slate-600"
+                      }`}
+                    >
+                      Trả trực tiếp tài xế
+                    </button>
+                  </div>
+                </div>
+
+                {transportBookingError && (
+                  <p className="text-xs text-rose-600 font-medium">{transportBookingError}</p>
+                )}
+
                 <button
-                  type="button"
-                  onClick={() => setShowBookingSuccess(true)}
-                  className="w-full h-11 rounded-xl bg-[#0A2239] hover:bg-[#071626] text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.99]"
+                  type="submit"
+                  disabled={isSubmittingTransport}
+                  className="w-full h-11 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 shadow-md transition-all active:scale-[0.99] disabled:opacity-60"
                 >
-                  <span>Đặt dịch vụ ngay</span>
+                  {isSubmittingTransport && <Clock className="w-4 h-4 animate-spin" />}
+                  <span>{isSubmittingTransport ? "Đang điều phối xe..." : "Xác nhận đặt xe ngay"}</span>
                 </button>
-              )}
-            </div>
+              </form>
+            )}
           </div>
         </div>
       )}
+
+      <BookingLookupModal
+        open={lookupModalOpen}
+        initialCode={transportBookingResult?.bookingCode}
+        initialContact={guestPhone || guestEmail}
+        onClose={() => setLookupModalOpen(false)}
+      />
     </div>
   )
 }

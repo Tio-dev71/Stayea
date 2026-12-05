@@ -14,6 +14,7 @@ import { stayeaApi } from "@/lib/stayea-api-service"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
 import { clearAllAuth, getUser } from "@/lib/token"
 import { PartnerHeader } from "./components/partner-header"
+import { PartnerFleet } from "./components/partner-fleet"
 import { PartnerInventoryCalendar } from "./components/partner-inventory-calendar"
 import { PartnerKpiCards } from "./components/partner-kpi-cards"
 import { PartnerOrdersManager } from "./components/partner-orders-manager"
@@ -329,28 +330,40 @@ export function PartnerPortalPage({
     (o) => o.status === "sent_to_partner"
   ).length
 
-  // Quick Action: Accept Order
-  const handleAcceptOrder = async (orderId: string) => {
+  // Quick Action: Accept Order (with optional driver/concierge dispatch assignment)
+  const handleAcceptOrder = async (
+    orderId: string,
+    payload?: { note?: string; driverName?: string; driverPhone?: string; vehiclePlate?: string }
+  ) => {
     if (!currentProfile) return
     try {
       const saved = await stayeaApi.partnerRespondOrder(
         orderId,
         "accept",
-        undefined,
-        currentProfile.id
+        payload?.note,
+        currentProfile.id,
+        payload
       )
       if (!saved) {
         toast.error("Không thể xác nhận đơn hàng.")
         return
       }
+      const driverSummary =
+        payload?.driverName || payload?.driverPhone || payload?.vehiclePlate
+          ? `Tài xế/Nhân viên: ${payload.driverName || "Đang cập nhật"}${payload.driverPhone ? ` (${payload.driverPhone})` : ""}${payload.vehiclePlate ? ` · Biển số: ${payload.vehiclePlate}` : ""}`
+          : null
+      const noteText =
+        [payload?.note, driverSummary].filter(Boolean).join(" | ") ||
+        "Đối tác đã tiếp nhận đơn và sẵn sàng phục vụ."
+
       setAllOrders((prev) =>
         prev.map((o) =>
           o.id === orderId
             ? {
-              ...o,
-              status: "partner_accepted",
-              partnerNotes: "Đối tác đã tiếp nhận đơn và sẵn sàng phục vụ.",
-            }
+                ...o,
+                status: "partner_accepted",
+                partnerNotes: noteText,
+              }
             : o
         )
       )
@@ -795,7 +808,10 @@ export function PartnerPortalPage({
 
             {/* TAB 3: INVENTORY CALENDAR */}
             {activeTab === "inventory" && (
-              <PartnerInventoryCalendar services={currentServices} />
+              <>
+                <PartnerFleet partnerId={currentProfile.id} services={currentServices} orders={currentOrders} refresh={() => loadPartnerOrders(currentProfile.id)} />
+                <PartnerInventoryCalendar services={currentServices} />
+              </>
             )}
 
             {/* TAB: PMS HOTEL & HOMESTAY OPERATIONS */}
@@ -810,6 +826,7 @@ export function PartnerPortalPage({
                 partnerId={currentProfile?.id}
                 onAcceptOrder={handleAcceptOrder}
                 onRejectOrder={handleRejectOrder}
+                onNavigateToFleet={() => setActiveTab("inventory")}
                 onNavigateToPms={() => setActiveTab("pms")}
               />
             )}

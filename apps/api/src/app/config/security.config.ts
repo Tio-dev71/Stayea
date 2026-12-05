@@ -17,9 +17,9 @@ interface CorsOptions {
  *
  * Controls which origins are allowed to access the API
  */
-export function createCorsConfig(allowedOrigins?: string[]): CorsOptions {
+export function createCorsConfig(allowedOrigins?: string[], isProduction = false): CorsOptions {
   return {
-    origin: allowedOrigins ?? true,
+    origin: allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : !isProduction,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowedHeaders: [
       'Content-Type',

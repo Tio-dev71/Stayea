@@ -1,3 +1,4 @@
+import { bookingTransfer } from "./booking-transfer.js"
 import {
   BadRequestException,
   ForbiddenException,
@@ -20,7 +21,7 @@ import {
 } from "@workspace/database"
 import crypto from "node:crypto"
 import dayjs from "dayjs"
-import { and, desc, eq, ilike, inArray, ne, or, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm"
 
 import { DB_TOKEN } from "@/app/database/db.port"
 import { ErrorCode } from "@/shared-kernel/infrastructure/enums/error-code"
@@ -154,6 +155,20 @@ export class StayeaPaymentService {
   /**
    * Initiate Real Payment Flow (VietQR, PayOS, VNPay, MoMo)
    */
+  async listReconciliationReceipts() {
+    return this.db.select({
+      reference: stayeaPaymentTransactionsTable.transactionRef,
+      amount: stayeaPaymentTransactionsTable.amount,
+      expected: stayeaBookingsTable.finalAmount,
+      bookingCode: stayeaBookingsTable.bookingCode,
+      receivedAt: stayeaPaymentTransactionsTable.createdAt,
+    }).from(stayeaPaymentTransactionsTable)
+      .innerJoin(stayeaBookingsTable, eq(stayeaBookingsTable.id, stayeaPaymentTransactionsTable.bookingId))
+      .where(and(eq(stayeaPaymentTransactionsTable.status, "pending"),
+        sql`${stayeaPaymentTransactionsTable.gatewayResponse}->>'reconciliationRequired' = 'true'`))
+      .orderBy(desc(stayeaPaymentTransactionsTable.createdAt)).limit(100)
+  }
+
   async initiatePayment(userId: string, dto: InitiatePaymentDto) {
     const [booking] = await this.db
       .select()
@@ -185,13 +200,7 @@ export class StayeaPaymentService {
     const transactionRef = `TX-${dayjs().format("YYYYMMDD")}-${randomSuffix}`
     const gateway = dto.gatewayProvider ?? "vietqr"
 
-    // Generate VietQR dynamic payment URL
-    // Format: https://img.vietqr.io/image/<BANK_ID>-<ACCOUNT_NO>-compact2.png?amount=<AMOUNT>&addInfo=<CONTENT>
-    const bankId = process.env.VIETQR_BANK_ID || "MB" // MB Bank
-    const accountNo = process.env.VIETQR_ACCOUNT_NO || "292222288888"
-    const accountName = process.env.VIETQR_ACCOUNT_NAME || "CTY TNHH TOP CN VA NOI DUNG SO"
-    const description = `STAYEA ${booking.bookingCode}`
-    const qrCodeUrl = `https://img.vietqr.io/image/${bankId}-${accountNo}-compact2.png?amount=${amount}&addInfo=${encodeURIComponent(description)}&accountName=${encodeURIComponent(accountName)}`
+    const { qrCodeUrl, paymentInstructions } = bookingTransfer(booking.bookingCode, amount)
 
     // Insert pending payment transaction
     const [transaction] = await this.db
@@ -208,13 +217,8 @@ export class StayeaPaymentService {
         gatewayResponse: {
           gateway,
           qrCodeUrl,
-          bankAccount: {
-            bankId,
-            bankName: "MB Bank - Ngân hàng TMCP Quân Đội",
-            accountNo,
-            accountName,
-          },
-          transferContent: description,
+          bankAccount: paymentInstructions,
+          transferContent: paymentInstructions.transferContent,
           returnUrl: dto.returnUrl,
           cancelUrl: dto.cancelUrl,
           initiatedAt: new Date().toISOString(),
@@ -230,13 +234,7 @@ export class StayeaPaymentService {
       currency: booking.currency,
       gateway,
       qrCodeUrl,
-      paymentInstructions: {
-        bankName: "MB Bank",
-        accountNumber: accountNo,
-        accountName: "CÔNG TY CỔ PHẦN DU LỊCH STAYEA",
-        amount,
-        transferContent: description,
-      },
+      paymentInstructions,
       transaction,
     }
   }
@@ -245,7 +243,17 @@ export class StayeaPaymentService {
    * Handle Webhook Notification from Payment Gateway (with Mandatory HMAC Verification & Idempotency)
    */
   async handlePaymentWebhook(dto: PaymentWebhookDto, signatureHeader?: string) {
-    const webhookSecret = process.env["PAYMENT_WEBHOOK_SECRET"] || "stayea-webhook-secret-key-2026"
+    const configuredSecret = process.env["PAYMENT_WEBHOOK_SECRET"]
+    const webhookSecret =
+      configuredSecret ||
+      (process.env["NODE_ENV"] === "production" ? "" : "stayea-webhook-secret-key-2026")
+
+    if (!webhookSecret) {
+      throw new UnauthorizedException({
+        code: ErrorCode.UNAUTHORIZED,
+        message: "Chưa cấu hình PAYMENT_WEBHOOK_SECRET trên máy chủ",
+      })
+    }
 
     // 1. Mandatory HMAC Signature Verification (SEC-002: no bypass in any mode)
     const signature = signatureHeader || dto.signature
@@ -310,6 +318,13 @@ export class StayeaPaymentService {
 
     // 4. Atomic database transaction to update booking, log transaction and grant loyalty points
     const result = await this.db.transaction(async (tx) => {
+      const [current] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, booking.id)).limit(1).for("update")
+      if (current?.paymentStatus === "paid") return { success: true, replayed: true, bookingCode: booking.bookingCode }
+      const expiresAt = (current?.details?.metadata as { expiresAt?: string })?.expiresAt
+      if (!current || !["pending", "confirmed"].includes(current.status) ||
+          (current.status === "pending" && expiresAt && Date.parse(expiresAt) <= Date.now())) {
+        throw new BadRequestException("Đơn đã hết hạn hoặc bị hủy. Khoản chuyển cần được đối soát.")
+      }
       const isPaid = dto.status === "PAID"
 
       // Update or create payment transaction log
@@ -337,7 +352,22 @@ export class StayeaPaymentService {
         }
       }
 
-      // Update booking to paid & confirmed
+      if (booking.status === "cancelled" || booking.status === "refunded") {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: `Đơn đặt ${booking.bookingCode} đã bị hủy hoặc hoàn tiền`,
+        })
+      }
+
+      const expectedAmount = Number(booking.finalAmount || 0)
+      if (Number(dto.amount) < expectedAmount) {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: `Số tiền thanh toán (${dto.amount}) nhỏ hơn giá trị đơn hàng (${expectedAmount})`,
+        })
+      }
+
+      // Update booking to paid & confirmed atomically (only if not yet paid)
       const [updatedBooking] = await tx
         .update(stayeaBookingsTable)
         .set({
@@ -345,8 +375,22 @@ export class StayeaPaymentService {
           status: "confirmed",
           updatedAt: new Date(),
         })
-        .where(eq(stayeaBookingsTable.id, booking.id))
+        .where(
+          and(
+            eq(stayeaBookingsTable.id, booking.id),
+            ne(stayeaBookingsTable.paymentStatus, "paid")
+          )
+        )
         .returning()
+
+      if (!updatedBooking) {
+        return {
+          success: true,
+          replayed: true,
+          message: "Đơn đặt đã được xác nhận thanh toán trước đó",
+          bookingCode: booking.bookingCode,
+        }
+      }
 
       // Automatically dispatch partner order to partner upon successful payment
       await tx
@@ -355,7 +399,7 @@ export class StayeaPaymentService {
           status: "sent_to_partner",
           updatedAt: new Date(),
         })
-        .where(eq(partnerOrdersTable.bookingId, booking.id))
+        .where(and(eq(partnerOrdersTable.bookingId, booking.id), inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])))
 
       // Award loyalty points
       let awardedPoints = 0
@@ -371,7 +415,7 @@ export class StayeaPaymentService {
           await tx
             .update(stayeaClubProfilesTable)
             .set({
-              pointsBalance: clubProfile.pointsBalance + awardedPoints,
+              pointsBalance: sql`${stayeaClubProfilesTable.pointsBalance} + ${awardedPoints}`,
               updatedAt: new Date(),
             })
             .where(eq(stayeaClubProfilesTable.userId, booking.userId))
@@ -387,6 +431,9 @@ export class StayeaPaymentService {
           })
         }
       }
+
+      // Award CTV / Referral commission points to referrer if booking used a valid referralCode
+      await this.awardReferralCommission(tx, booking)
 
       return {
         success: true,
@@ -410,14 +457,29 @@ export class StayeaPaymentService {
    * Handle Webhook Notification from SePay (Automated VietQR MBBank Payment Processing)
    */
   async handleSepayWebhook(payload: any, authHeader?: string) {
-    this.logger.log(`[SePay Webhook] Incoming notification: ${JSON.stringify(payload)}`)
+    const transferType = String(payload?.transferType || "").toLowerCase()
+    const transferAmount = Number(payload?.transferAmount || payload?.amount || 0)
+    this.logger.log(
+      `[SePay Webhook] ref=${payload?.referenceCode || payload?.id || "n/a"} type=${transferType} amount=${transferAmount}`
+    )
 
-    // 1. Verify API Key if configured
+    // 1. Mandatory API Key verification (fail-closed in production)
     const configuredApiKey = process.env["SEPAY_API_KEY"]
+    if (process.env["NODE_ENV"] === "production" && !configuredApiKey) {
+      throw new UnauthorizedException({
+        code: ErrorCode.UNAUTHORIZED,
+        message: "SEPAY_API_KEY chưa được cấu hình trên môi trường production",
+      })
+    }
     if (configuredApiKey) {
       const auth = authHeader || ""
       const cleanToken = auth.replace(/^(Apikey|Bearer)\s+/i, "").trim()
-      if (cleanToken !== configuredApiKey) {
+      const tokenBuf = Buffer.from(cleanToken)
+      const keyBuf = Buffer.from(configuredApiKey)
+      if (
+        tokenBuf.length !== keyBuf.length ||
+        !crypto.timingSafeEqual(tokenBuf, keyBuf)
+      ) {
         throw new UnauthorizedException({
           code: ErrorCode.UNAUTHORIZED,
           message: "SePay API Key không hợp lệ (Unauthorized SePay Webhook)",
@@ -426,7 +488,6 @@ export class StayeaPaymentService {
     }
 
     // 2. Filter out outgoing transactions (chỉ xử lý tiền vào)
-    const transferType = String(payload.transferType || "").toLowerCase()
     if (transferType === "out") {
       return {
         success: true,
@@ -434,14 +495,16 @@ export class StayeaPaymentService {
       }
     }
 
-    const transferAmount = Number(payload.transferAmount || payload.amount || 0)
-    const rawContent = `${payload.content || ""} ${payload.description || ""} ${payload.code || ""}`.trim()
+    if (transferType !== "in" || !Number.isSafeInteger(transferAmount) || transferAmount <= 0) {
+      throw new BadRequestException("Thông tin tiền vào không hợp lệ.")
+    }
+    const rawContent = `${payload?.content || ""} ${payload?.description || ""} ${payload?.code || ""}`.trim()
 
     // 3. Extract Booking Code from transfer content (e.g., "STAYEA STA-202611-6171", "STA 202611 6171", "STA2026116171")
     let extractedCode: string | null = null
-    const staMatch = rawContent.match(/STA[-_\s]?(\d{6})[-_\s]?(\d{4})/i)
+    const staMatch = rawContent.match(/STA[-_\s]?(\d{6})[-_\s]?([0-9A-F]{16}|\d{4})(?![0-9A-F])/i)
     if (staMatch && staMatch[1] && staMatch[2]) {
-      extractedCode = `STA-${staMatch[1]}-${staMatch[2]}`
+      extractedCode = `STA-${staMatch[1]}-${staMatch[2].toUpperCase()}`
     } else {
       const simpleMatch = rawContent.match(/STA\s*([A-Z0-9-]+)/i)
       if (simpleMatch && simpleMatch[1]) {
@@ -458,39 +521,12 @@ export class StayeaPaymentService {
         .where(
           or(
             eq(stayeaBookingsTable.bookingCode, extractedCode),
-            ilike(stayeaBookingsTable.bookingCode, `%${extractedCode}%`),
+
             eq(stayeaBookingsTable.id, extractedCode)
           )
         )
         .limit(1)
       booking = found
-    }
-
-    // Fallback: search among recent unpaid bookings by content keyword
-    if (!booking) {
-      const recentUnpaid = await this.db
-        .select()
-        .from(stayeaBookingsTable)
-        .where(
-          and(
-            ne(stayeaBookingsTable.status, "cancelled"),
-            ne(stayeaBookingsTable.paymentStatus, "paid")
-          )
-        )
-        .orderBy(desc(stayeaBookingsTable.createdAt))
-        .limit(20)
-
-      for (const b of recentUnpaid) {
-        const cleanBookingSuffix = b.bookingCode.replace(/^STA-/, "").replace(/-/g, "")
-        if (
-          rawContent.includes(b.bookingCode) ||
-          rawContent.includes(cleanBookingSuffix) ||
-          ((b.details as any)?.contactInfo?.phone && rawContent.includes((b.details as any).contactInfo.phone))
-        ) {
-          booking = b
-          break
-        }
-      }
     }
 
     if (!booking) {
@@ -501,18 +537,27 @@ export class StayeaPaymentService {
       }
     }
 
-    // 5. Idempotency Check
-    if (booking.paymentStatus === "paid") {
-      return {
-        success: true,
-        replayed: true,
-        message: "Đơn đặt chỗ đã được xác nhận thanh toán trước đó",
-        bookingCode: booking.bookingCode,
+    const transactionRef = String(payload.referenceCode || payload.id || "").trim()
+    if (!transactionRef) throw new BadRequestException("Thiếu mã giao dịch ngân hàng.")
+    const result = await this.db.transaction(async tx => {
+      const [current] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, booking.id)).limit(1).for("update")
+      if (!current) throw new NotFoundException("Không tìm thấy đơn.")
+      const [prior] = await tx.select().from(stayeaPaymentTransactionsTable).where(eq(stayeaPaymentTransactionsTable.transactionRef, transactionRef)).limit(1)
+      if (prior) {
+        if (prior.bookingId !== current.id || Number(prior.amount) !== transferAmount) throw new BadRequestException("Mã giao dịch không khớp đơn hoặc số tiền.")
+        return { success: prior.status === "success", replayed: true, bookingCode: current.bookingCode }
       }
-    }
-
-    // 6. Execute atomic database update
-    const result = await this.db.transaction(async (tx) => {
+      const expiresAt = current.details?.metadata?.expiresAt
+      const expired = current.status === "pending" && typeof expiresAt === "string" && Date.parse(expiresAt) <= Date.now()
+      if (expired || current.paymentMethod === "checkin" || !["pending", "confirmed"].includes(current.status) || current.paymentStatus === "paid" || transferAmount !== Number(current.finalAmount)) {
+        const message = "Khoản chuyển cần đối soát do số tiền hoặc trạng thái đơn không khớp."
+        await tx.insert(stayeaPaymentTransactionsTable).values({
+          id: `tx-${crypto.randomUUID()}`, bookingId: current.id, userId: current.userId, amount: String(transferAmount),
+          currency: current.currency, paymentMethod: "sepay_vietqr", status: "pending", transactionRef,
+          gatewayResponse: { reconciliationRequired: true, expectedAmount: current.finalAmount, bookingStatus: current.status, expired, receivedAt: new Date().toISOString() },
+        })
+        return { success: false, replayed: false, message, bookingCode: current.bookingCode }
+      }
       // Insert payment transaction record
       await tx.insert(stayeaPaymentTransactionsTable).values({
         id: `tx-${crypto.randomUUID()}`,
@@ -522,7 +567,7 @@ export class StayeaPaymentService {
         currency: booking.currency || "VND",
         paymentMethod: "sepay_vietqr",
         status: "success",
-        transactionRef: String(payload.referenceCode || payload.id || `sepay-${Date.now()}`),
+        transactionRef,
         gatewayResponse: {
           webhookReceivedAt: new Date().toISOString(),
           gateway: payload.gateway || "MBBank",
@@ -533,7 +578,7 @@ export class StayeaPaymentService {
         },
       })
 
-      // Update booking to paid & confirmed
+      // Update booking to paid & confirmed atomically
       const [updatedBooking] = await tx
         .update(stayeaBookingsTable)
         .set({
@@ -541,8 +586,22 @@ export class StayeaPaymentService {
           status: "confirmed",
           updatedAt: new Date(),
         })
-        .where(eq(stayeaBookingsTable.id, booking.id))
+        .where(
+          and(
+            eq(stayeaBookingsTable.id, booking.id),
+            ne(stayeaBookingsTable.paymentStatus, "paid")
+          )
+        )
         .returning()
+
+      if (!updatedBooking) {
+        return {
+          success: true,
+          replayed: true,
+          message: "Đơn đặt chỗ đã được xác nhận thanh toán trước đó",
+          bookingCode: booking.bookingCode,
+        }
+      }
 
       // Automatically dispatch or update partner order to sent_to_partner
       await tx
@@ -552,7 +611,7 @@ export class StayeaPaymentService {
           customerNote: sql`COALESCE(${partnerOrdersTable.customerNote}, ${((booking.details as any)?.contactInfo?.note || "")})`,
           updatedAt: new Date(),
         })
-        .where(eq(partnerOrdersTable.bookingId, booking.id))
+        .where(and(eq(partnerOrdersTable.bookingId, booking.id), inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])))
 
       // Award loyalty points
       let awardedPoints = 0
@@ -568,7 +627,7 @@ export class StayeaPaymentService {
           await tx
             .update(stayeaClubProfilesTable)
             .set({
-              pointsBalance: clubProfile.pointsBalance + awardedPoints,
+              pointsBalance: sql`${stayeaClubProfilesTable.pointsBalance} + ${awardedPoints}`,
               updatedAt: new Date(),
             })
             .where(eq(stayeaClubProfilesTable.userId, booking.userId))
@@ -584,6 +643,8 @@ export class StayeaPaymentService {
           })
         }
       }
+
+      await this.awardReferralCommission(tx, booking)
 
       return {
         success: true,
@@ -607,6 +668,13 @@ export class StayeaPaymentService {
    * Sandbox Payment Checkout Simulation (with Transaction & Idempotency)
    */
   async processCheckout(userId: string, dto: CheckoutBookingDto) {
+    if (process.env["NODE_ENV"] === "production") {
+      throw new ForbiddenException({
+        code: ErrorCode.FORBIDDEN,
+        message: "Sandbox checkout bị vô hiệu hóa trên môi trường Production",
+      })
+    }
+
     const [booking] = await this.db
       .select()
       .from(stayeaBookingsTable)
@@ -622,6 +690,13 @@ export class StayeaPaymentService {
       throw new NotFoundException({
         code: ErrorCode.RESOURCE_NOT_FOUND,
         message: `Booking ${dto.bookingId} not found`,
+      })
+    }
+
+    if (booking.status === "cancelled" || booking.status === "refunded") {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: `Không thể thanh toán đơn đặt ở trạng thái ${booking.status}`,
       })
     }
 
@@ -672,7 +747,7 @@ export class StayeaPaymentService {
           status: "sent_to_partner",
           updatedAt: new Date(),
         })
-        .where(eq(partnerOrdersTable.bookingId, booking.id))
+        .where(and(eq(partnerOrdersTable.bookingId, booking.id), inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])))
 
       let awardedPoints = 0
       if (booking.pointsEarned && booking.pointsEarned > 0) {
@@ -687,7 +762,7 @@ export class StayeaPaymentService {
           await tx
             .update(stayeaClubProfilesTable)
             .set({
-              pointsBalance: clubProfile.pointsBalance + awardedPoints,
+              pointsBalance: sql`${stayeaClubProfilesTable.pointsBalance} + ${awardedPoints}`,
               updatedAt: new Date(),
             })
             .where(eq(stayeaClubProfilesTable.userId, userId))
@@ -729,7 +804,13 @@ export class StayeaPaymentService {
   /**
    * Request a new partner payout withdrawal
    */
-  async requestPartnerPayout(userId: string, dto: RequestPayoutDto, partnerId?: string) {
+  async requestPartnerPayout(
+    userId: string,
+    dto: RequestPayoutDto,
+    partnerId?: string,
+    userRoles?: string[]
+  ) {
+    const isAdmin = Array.isArray(userRoles) && userRoles.includes("ADMIN")
     let partner: typeof partnerProfilesTable.$inferSelect | undefined
 
     if (partnerId) {
@@ -738,6 +819,12 @@ export class StayeaPaymentService {
         .from(partnerProfilesTable)
         .where(eq(partnerProfilesTable.id, partnerId))
         .limit(1)
+      if (found && !isAdmin && found.userId !== userId) {
+        throw new ForbiddenException({
+          code: ErrorCode.FORBIDDEN,
+          message: "Bạn không có quyền gửi yêu cầu quyết toán cho đối tác khác",
+        })
+      }
       partner = found
     }
 
@@ -775,84 +862,92 @@ export class StayeaPaymentService {
       })
     }
 
-    // Calculate cleared balance
-    const partnerOrders = await this.db
-      .select()
-      .from(partnerOrdersTable)
-      .where(
-        and(
-          eq(partnerOrdersTable.partnerId, partner.id),
-          inArray(partnerOrdersTable.status, [
-            "completed",
-            "partner_accepted",
-            "in_progress",
-          ])
+    const executePayout = async (tx: DrizzleDb) => {
+      // Calculate cleared balance strictly from completed orders (aligned with overview)
+      const completedOrders = await tx
+        .select()
+        .from(partnerOrdersTable)
+        .where(
+          and(
+            eq(partnerOrdersTable.partnerId, partner.id),
+            eq(partnerOrdersTable.status, "completed")
+          )
         )
+
+      const totalEarned = completedOrders.reduce(
+        (sum, o) => sum + Number(o.partnerPayoutAmount || 0),
+        0
       )
 
-    const totalEarned = partnerOrders.reduce(
-      (sum, o) => sum + Number(o.partnerPayoutAmount || 0),
-      0
-    )
-
-    const existingPayouts = await this.db
-      .select()
-      .from(partnerPayoutRequestsTable)
-      .where(
-        and(
-          eq(partnerPayoutRequestsTable.partnerId, partner.id),
-          inArray(partnerPayoutRequestsTable.status, [
-            "pending",
-            "approved",
-            "processing",
-            "paid",
-          ])
+      const existingPayouts = await tx
+        .select()
+        .from(partnerPayoutRequestsTable)
+        .where(
+          and(
+            eq(partnerPayoutRequestsTable.partnerId, partner.id),
+            inArray(partnerPayoutRequestsTable.status, [
+              "pending",
+              "approved",
+              "processing",
+              "paid",
+            ])
+          )
         )
+
+      const totalPayouts = existingPayouts.reduce(
+        (sum, p) => sum + Number(p.amount || 0),
+        0
       )
 
-    const totalPayouts = existingPayouts.reduce(
-      (sum, p) => sum + Number(p.amount || 0),
-      0
-    )
+      const availableBalance = Math.max(0, totalEarned - totalPayouts)
 
-    const availableBalance = Math.max(0, totalEarned - totalPayouts)
+      if (dto.amount > availableBalance) {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: `Số dư khả dụng (${availableBalance.toLocaleString("vi-VN")} VND) không đủ để yêu cầu rút ${dto.amount.toLocaleString("vi-VN")} VND`,
+        })
+      }
 
-    if (dto.amount > availableBalance) {
-      throw new BadRequestException({
-        code: ErrorCode.BAD_REQUEST,
-        message: `Số dư khả dụng (${availableBalance.toLocaleString("vi-VN")} VND) không đủ để yêu cầu rút ${dto.amount.toLocaleString("vi-VN")} VND`,
-      })
+      const payoutCode = `PAY-${dayjs().format("YYYYMM")}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`
+
+      const [payoutRequest] = await tx
+        .insert(partnerPayoutRequestsTable)
+        .values({
+          id: `pay-${crypto.randomUUID()}`,
+          payoutCode,
+          partnerId: partner.id,
+          amount: dto.amount.toString(),
+          currency: "VND",
+          bankName,
+          bankAccount,
+          bankAccountHolder,
+          status: "pending",
+        })
+        .returning()
+
+      return {
+        success: true,
+        message: "Yêu cầu quyết toán đã được gửi tới Ban quản trị STAYEA",
+        payoutRequest,
+        availableBalance: availableBalance - dto.amount,
+      }
     }
 
-    const payoutCode = `PAY-${dayjs().format("YYYYMM")}-${Math.floor(1000 + Math.random() * 9000)}`
-
-    const [payoutRequest] = await this.db
-      .insert(partnerPayoutRequestsTable)
-      .values({
-        id: `pay-${crypto.randomUUID()}`,
-        payoutCode,
-        partnerId: partner.id,
-        amount: dto.amount.toString(),
-        currency: "VND",
-        bankName,
-        bankAccount,
-        bankAccountHolder,
-        status: "pending",
-      })
-      .returning()
-
-    return {
-      success: true,
-      message: "Yêu cầu quyết toán đã được gửi tới Ban quản trị STAYEA",
-      payoutRequest,
-      availableBalance: availableBalance - dto.amount,
+    if (typeof (this.db as any).transaction === "function") {
+      return this.db.transaction(async (tx) => executePayout(tx as unknown as DrizzleDb))
     }
+    return executePayout(this.db)
   }
 
   /**
    * Get partner settlement overview (available balance, total earned, payout history)
    */
-  async getPartnerPayoutOverview(userId?: string, partnerId?: string) {
+  async getPartnerPayoutOverview(
+    userId?: string,
+    partnerId?: string,
+    userRoles?: string[]
+  ) {
+    const isAdmin = Array.isArray(userRoles) && userRoles.includes("ADMIN")
     let partner: typeof partnerProfilesTable.$inferSelect | undefined
 
     if (partnerId) {
@@ -861,6 +956,12 @@ export class StayeaPaymentService {
         .from(partnerProfilesTable)
         .where(eq(partnerProfilesTable.id, partnerId))
         .limit(1)
+      if (found && !isAdmin && userId && found.userId !== userId) {
+        throw new ForbiddenException({
+          code: ErrorCode.FORBIDDEN,
+          message: "Bạn không có quyền xem đối soát của đối tác khác",
+        })
+      }
       partner = found
     }
 
@@ -987,6 +1088,13 @@ export class StayeaPaymentService {
       })
     }
 
+    if (existing.status === "paid" || existing.status === "rejected") {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: `Yêu cầu quyết toán đã ở trạng thái cuối (${existing.status}), không thể thay đổi`,
+      })
+    }
+
     const [updated] = await this.db
       .update(partnerPayoutRequestsTable)
       .set({
@@ -1026,15 +1134,22 @@ export class StayeaPaymentService {
     if (!this.notificationService) return
     try {
       const details = booking.details || {}
+      const contactInfo = details.contactInfo || {}
+      const customerName = contactInfo.fullName || booking.contactName || details.contactName || "Quý khách"
+      const customerEmail = contactInfo.email || booking.contactEmail || details.contactEmail || "guest@stayea.com"
+      const customerPhone = contactInfo.phone || booking.contactPhone || details.contactPhone || ""
+      const startDate = booking.startDate || (booking.checkIn ? new Date(booking.checkIn).toLocaleDateString("vi-VN") : "Linh hoạt")
+      const endDate = booking.endDate || (booking.checkOut ? new Date(booking.checkOut).toLocaleDateString("vi-VN") : undefined)
+
       await this.notificationService.sendBookingConfirmation({
         bookingCode: booking.bookingCode,
         serviceTitle: booking.title || "Dịch vụ nghỉ dưỡng / trải nghiệm STAYEA",
         serviceType: booking.bookingType || "stay",
-        customerName: booking.contactName || details.contactName || "Quý khách",
-        customerEmail: booking.contactEmail || details.contactEmail || "guest@stayea.com",
-        customerPhone: booking.contactPhone || details.contactPhone || "",
-        startDate: booking.checkIn ? new Date(booking.checkIn).toLocaleDateString("vi-VN") : "Linh hoạt",
-        endDate: booking.checkOut ? new Date(booking.checkOut).toLocaleDateString("vi-VN") : undefined,
+        customerName,
+        customerEmail,
+        customerPhone,
+        startDate,
+        endDate,
         totalAmount: booking.finalAmount || booking.totalAmount,
         paymentMethod,
         transactionId: booking.paymentTransactionId || booking.bookingCode,
@@ -1043,7 +1158,7 @@ export class StayeaPaymentService {
       const [order] = await this.db
         .select()
         .from(partnerOrdersTable)
-        .where(eq(partnerOrdersTable.bookingId, booking.id))
+        .where(and(eq(partnerOrdersTable.bookingId, booking.id), inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])))
         .limit(1)
 
       if (order && order.partnerId) {
@@ -1060,10 +1175,10 @@ export class StayeaPaymentService {
             partnerEmail: partner.email,
             serviceTitle: booking.title || "Dịch vụ đối tác STAYEA",
             bookingCode: booking.bookingCode,
-            startDate: booking.checkIn ? new Date(booking.checkIn).toLocaleDateString("vi-VN") : "Linh hoạt",
-            endDate: booking.checkOut ? new Date(booking.checkOut).toLocaleDateString("vi-VN") : undefined,
-            customerName: booking.contactName || "Khách hàng STAYEA",
-            customerPhone: booking.contactPhone || "",
+            startDate,
+            endDate,
+            customerName,
+            customerPhone,
             estimatedPayout: order.partnerPayoutAmount,
           })
         }
@@ -1071,5 +1186,42 @@ export class StayeaPaymentService {
     } catch (err: any) {
       this.logger.warn(`Failed to dispatch notifications: ${err.message}`)
     }
+  }
+
+  /**
+   * Credit CTV / Referral bonus points when a referred booking completes payment
+   */
+  private async awardReferralCommission(tx: any, booking: any) {
+    const refOwnerId = (booking.details as any)?.referralOwnerUserId
+    const refPoints = Number((booking.details as any)?.referralCommissionPoints || 0)
+    if (!refOwnerId || refOwnerId === booking.userId || refPoints <= 0) {
+      return
+    }
+
+    const [refProfile] = await tx
+      .select()
+      .from(stayeaClubProfilesTable)
+      .where(eq(stayeaClubProfilesTable.userId, refOwnerId))
+      .limit(1)
+
+    if (!refProfile) return
+
+    await tx
+      .update(stayeaClubProfilesTable)
+      .set({
+        pointsBalance: sql`${stayeaClubProfilesTable.pointsBalance} + ${refPoints}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(stayeaClubProfilesTable.userId, refOwnerId))
+
+    await tx.insert(stayeaClubPointsTransactionsTable).values({
+      id: `ptx-${crypto.randomUUID()}`,
+      userId: refOwnerId,
+      points: refPoints,
+      type: "bonus",
+      title: `Hoa hồng CTV giới thiệu đơn ${booking.bookingCode}`,
+      description: `+${refPoints} điểm (${(refPoints * 1000).toLocaleString("vi-VN")} VND) từ đơn "${booking.title}"`,
+      bookingId: booking.id,
+    })
   }
 }

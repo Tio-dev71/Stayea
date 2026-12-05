@@ -31,13 +31,19 @@ async function bootstrap() {
   app.useLogger(app.get(Logger))
 
   // Static file serving for uploaded files (support both /uploads and /api/uploads)
-  app.useStaticAssets('./uploads', { prefix: '/uploads' })
-  app.useStaticAssets('./uploads', { prefix: '/api/uploads' })
+  const staticAssetOptions = {
+    setHeaders: (res: any) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff')
+    },
+  }
+  app.useStaticAssets('./uploads', { ...staticAssetOptions, prefix: '/uploads' })
+  app.useStaticAssets('./uploads', { ...staticAssetOptions, prefix: '/api/uploads' })
 
   // CORS configuration
   const configService = app.get<ConfigService<Env, true>>(ConfigService)
   const allowedOrigins = configService.get('ALLOWED_ORIGINS', { infer: true })
-  app.enableCors(createCorsConfig(allowedOrigins))
+  const nodeEnv = configService.get('NODE_ENV', { infer: true })
+  app.enableCors(createCorsConfig(allowedOrigins, nodeEnv === 'production'))
 
   // Global route prefix
   app.setGlobalPrefix('api', {
@@ -81,8 +87,10 @@ async function bootstrap() {
   // Global validation pipe
   app.useGlobalPipes(createValidationPipe())
 
-  // Swagger documentation
-  setupSwagger(app)
+  // Swagger documentation (disabled in production to avoid schema enumeration)
+  if (nodeEnv !== 'production') {
+    setupSwagger(app)
+  }
 
   const port = configService.get('PORT', { infer: true })
   await app.listen(port)

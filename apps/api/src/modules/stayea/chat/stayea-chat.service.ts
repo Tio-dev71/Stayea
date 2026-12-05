@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import {
+  ForbiddenException,
   Inject,
   Injectable,
   NotFoundException,
@@ -56,10 +57,29 @@ export class StayeaChatService {
     return conversations
   }
 
+  private assertConversationAccess(
+    conv: typeof stayeaChatConversationsTable.$inferSelect,
+    access?: { userId?: string; isAdmin?: boolean; sessionId?: string }
+  ) {
+    if (access?.isAdmin) return
+    if (conv.type !== "customer") {
+      throw new ForbiddenException("Không có quyền truy cập cuộc hội thoại đối tác")
+    }
+    const matchesUser = Boolean(access?.userId && conv.participantId === access.userId)
+    const matchesSession = Boolean(access?.sessionId && conv.participantId === access.sessionId)
+    if (!matchesUser && !matchesSession) {
+      throw new ForbiddenException("Phiên trò chuyện không hợp lệ hoặc đã hết hạn")
+    }
+  }
+
   /**
    * Get messages for a single conversation
    */
-  async getMessages(conversationId: string, markReadBy?: "admin" | "participant") {
+  async getMessages(
+    conversationId: string,
+    markReadBy?: "admin" | "participant",
+    access?: { userId?: string; isAdmin?: boolean; sessionId?: string }
+  ) {
     const conv = await this.db
       .select()
       .from(stayeaChatConversationsTable)
@@ -69,6 +89,10 @@ export class StayeaChatService {
     const currentConv = conv[0]
     if (!currentConv) {
       throw new NotFoundException("Không tìm thấy cuộc hội thoại.")
+    }
+
+    if (access) {
+      this.assertConversationAccess(currentConv, access)
     }
 
     // Reset unread count if requested
@@ -99,15 +123,23 @@ export class StayeaChatService {
   /**
    * Send a message to an existing conversation
    */
-  async sendMessage(conversationId: string, dto: SendChatMessageDto) {
+  async sendMessage(
+    conversationId: string,
+    dto: SendChatMessageDto,
+    access?: { userId?: string; isAdmin?: boolean; sessionId?: string }
+  ) {
     const conv = await this.db
       .select()
       .from(stayeaChatConversationsTable)
       .where(eq(stayeaChatConversationsTable.id, conversationId))
       .limit(1)
 
-    if (!conv || conv.length === 0) {
+    if (!conv || conv.length === 0 || !conv[0]) {
       throw new NotFoundException("Không tìm thấy cuộc hội thoại.")
+    }
+
+    if (access) {
+      this.assertConversationAccess(conv[0], access)
     }
 
     const senderType = dto.senderType || "customer"
@@ -154,29 +186,23 @@ export class StayeaChatService {
     const participantId =
       authenticatedUserId ||
       dto.sessionId ||
-      dto.customerPhone ||
-      dto.customerEmail ||
       generateUid("guest")
 
-    // Check if open conversation already exists for this participant
-    const existing = await this.db
-      .select()
-      .from(stayeaChatConversationsTable)
-      .where(
-        and(
-          eq(stayeaChatConversationsTable.type, "customer"),
-          or(
-            eq(stayeaChatConversationsTable.participantId, participantId),
-            dto.customerPhone
-              ? eq(stayeaChatConversationsTable.participantPhone, dto.customerPhone)
-              : sql`false`,
-            dto.customerEmail
-              ? eq(stayeaChatConversationsTable.participantEmail, dto.customerEmail)
-              : sql`false`
-          )
-        )
-      )
-      .limit(1)
+    // Only reuse an existing thread for the same verified userId or opaque sessionId
+    // (Never match by raw phone/email alone to avoid cross-customer history leakage)
+    const existing =
+      authenticatedUserId || dto.sessionId
+        ? await this.db
+            .select()
+            .from(stayeaChatConversationsTable)
+            .where(
+              and(
+                eq(stayeaChatConversationsTable.type, "customer"),
+                eq(stayeaChatConversationsTable.participantId, participantId)
+              )
+            )
+            .limit(1)
+        : []
 
     let convId: string
 

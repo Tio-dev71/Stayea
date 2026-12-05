@@ -9,6 +9,7 @@ import {
   Request,
 } from "@nestjs/common"
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger"
+import { Throttle } from "@nestjs/throttler"
 
 import { Public } from "@/shared-kernel/infrastructure/decorators/public.decorator"
 import { Roles } from "@/shared-kernel/infrastructure/decorators/roles.decorator"
@@ -17,6 +18,7 @@ import { UseEnvelope } from "@/shared-kernel/infrastructure/decorators/use-envel
 import {
   BookingQueryDto,
   CreateBookingDto,
+  TransportQuoteDto,
   UpdateBookingStatusDto,
 } from "@/modules/stayea/booking/dtos/booking.dto"
 import { StayeaBookingService } from "@/modules/stayea/booking/stayea-booking.service"
@@ -28,6 +30,37 @@ export class StayeaBookingController {
   constructor(private readonly bookingService: StayeaBookingService) {}
 
   @Public()
+  @Get("availability")
+  quoteSupply(@Query("id") id: string, @Query("kind") kind: "stay" | "transport", @Query("start") start: string, @Query("end") end: string, @Query("guests") guests: string) {
+    return this.bookingService.quoteSupply(id, kind, start, end, Number(guests))
+  }
+
+  @Public()
+  @Get("transport/routes")
+  @ApiOperation({ summary: "Get Phú Quốc transport zones, vehicle classes, and fixed route fares" })
+  getTransportRoutes() {
+    return this.bookingService.getTransportRoutes()
+  }
+
+  @Public()
+  @Post("transport/quote")
+  @ApiOperation({ summary: "Calculate transparent route-based transport fare quote" })
+  quoteTransport(@Body() dto: TransportQuoteDto) {
+    return this.bookingService.quoteTransport(dto)
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Get("lookup")
+  @ApiOperation({ summary: "Public booking / E-Ticket lookup using booking code + contact phone/email" })
+  async lookupPublicBooking(
+    @Query("code") code: string,
+    @Query("contact") contact: string
+  ) {
+    return this.bookingService.lookupPublicBooking(code, contact)
+  }
+
+  @Public()
   @Post()
   @ApiOperation({ summary: "Create a new booking (stay, flight, tour, combo)" })
   async create(
@@ -36,7 +69,7 @@ export class StayeaBookingController {
   ) {
     const userId = req.user?.id || (dto.details?.contactInfo?.email
       ? `guest_${dto.details.contactInfo.email.toLowerCase().replaceAll(/[^a-z0-9]/g, '_')}`
-      : `guest_${Date.now()}`)
+      : `guest_${dto.requestId || crypto.randomUUID()}`)
     return this.bookingService.createBooking(userId, dto)
   }
 

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { CheckCircle2, X, Crown, Sparkles, Gift, ShieldCheck } from "lucide-react"
+import { CheckCircle2, X, Crown, Sparkles, Gift, ShieldCheck, Share2, Copy, Users, TrendingUp } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -46,12 +46,38 @@ export function StayeaClubPage({ onNavigate }: StayeaClubPageProps) {
     pointsNeededForNextTier: 1000,
     nextTierThreshold: 1000,
   })
+  const [referralOverview, setReferralOverview] = React.useState<{
+    referralCode: string
+    shareUrl: string
+    commissionRatePercent: number
+    referredDiscountPercent: number
+    referredDiscountMaxVnd: number
+    totalReferrals: number
+    confirmedReferrals: number
+    earnedCommissionPoints: number
+    earnedCommissionVnd: number
+    pendingCommissionPoints: number
+    pendingCommissionVnd: number
+    recentReferrals: Array<{
+      id: string
+      bookingCode: string
+      title: string
+      bookingType: string
+      finalAmount: number
+      status: string
+      paymentStatus: string
+      commissionPoints: number
+      commissionVnd: number
+      createdAt: string
+    }>
+  } | null>(null)
 
   React.useEffect(() => {
     Promise.all([
       stayeaApi.getProfile().catch(() => null),
       stayeaApi.getClubProfile().catch(() => null),
-    ]).then(([user, club]) => {
+      stayeaApi.getClubReferralOverview().catch(() => null),
+    ]).then(([user, club, referral]) => {
       const name = user?.displayName || user?.name || "Thành viên STAYEA"
       const avatar = user?.avatar || "/profile/profile-avatar.jpg"
       const points = typeof club?.pointsBalance === "number" ? club.pointsBalance : 0
@@ -83,6 +109,9 @@ export function StayeaClubPage({ onNavigate }: StayeaClubPageProps) {
         pointsNeededForNextTier: needed,
         nextTierThreshold: threshold,
       })
+      if (referral) {
+        setReferralOverview(referral)
+      }
     })
   }, [])
 
@@ -93,13 +122,26 @@ export function StayeaClubPage({ onNavigate }: StayeaClubPageProps) {
     }, 3500)
   }
 
-  function handleClaimOffer(offer: StayeaClubOfferItem) {
+  async function handleClaimOffer(offer: StayeaClubOfferItem) {
     if (offer.buttonText === "Xem chi tiết") {
       setSelectedOffer(offer)
-    } else if (offer.id === "club-off-1") {
-      onNavigate?.("stayea-club-claimed")
+      return
+    }
+    const claimed = await stayeaApi.claimClubPerk({
+      offerId: offer.id,
+      title: offer.title,
+      discount: offer.badgeText || "-10%",
+    })
+    if (claimed) {
+      if (offer.id === "club-off-1") {
+        onNavigate?.("stayea-club-claimed")
+      } else {
+        showToast(
+          `Chúc mừng! Bạn đã nhận ưu đãi "${offer.title}" (Mã: ${claimed.code || "CLUB"}).`
+        )
+      }
     } else {
-      showToast(`Chúc mừng! Bạn đã nhận thành công ưu đãi "${offer.title}". Mã đã được lưu vào ví ưu đãi.`)
+      showToast("Vui lòng đăng nhập để nhận đặc quyền Stayea Club vào tài khoản.")
     }
   }
 
@@ -208,6 +250,114 @@ export function StayeaClubPage({ onNavigate }: StayeaClubPageProps) {
             {/* 2. 4 Quick Privilege Perks */}
             <StayeaClubPerksBar />
 
+            {/* 2.5 CTV / Referral 5% Commission Dashboard */}
+            <section className="bg-white rounded-2xl border border-slate-200/90 p-5 sm:p-6 shadow-2xs space-y-5">
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-100">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
+                    <Share2 className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold uppercase mb-1">
+                      Chương trình Cộng Tác Viên STAYEA
+                    </div>
+                    <h3 className="text-base sm:text-lg font-bold text-[#0a2540]">
+                      Giới thiệu bạn bè & nhận hoa hồng {referralOverview?.commissionRatePercent ?? 5}% trọn đời
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Người được giới thiệu được giảm ngay 5% (tối đa 150.000 đ). Bạn nhận 5% giá trị đơn quy đổi thành điểm STAYEA Club (1 điểm = 1.000 đ).
+                    </p>
+                  </div>
+                </div>
+
+                {referralOverview?.referralCode && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <div className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-extrabold text-[#0c3b40]">
+                      {referralOverview.referralCode}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (typeof navigator !== "undefined" && navigator.clipboard) {
+                          void navigator.clipboard.writeText(referralOverview.shareUrl)
+                          showToast("Đã sao chép link giới thiệu CTV cá nhân!")
+                        }
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copy Link CTV</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+                    <Users className="w-3.5 h-3.5 text-slate-400" />
+                    <span>Đơn giới thiệu</span>
+                  </div>
+                  <div className="text-xl font-extrabold text-slate-900 mt-1">
+                    {referralOverview?.totalReferrals ?? 0}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100">
+                  <div className="flex items-center gap-1.5 text-[11px] text-slate-500 font-medium">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" />
+                    <span>Đơn đã thanh toán</span>
+                  </div>
+                  <div className="text-xl font-extrabold text-emerald-700 mt-1">
+                    {referralOverview?.confirmedReferrals ?? 0}
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-emerald-50/70 border border-emerald-200/70">
+                  <div className="flex items-center gap-1.5 text-[11px] text-emerald-800 font-medium">
+                    <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
+                    <span>Hoa hồng đã nhận</span>
+                  </div>
+                  <div className="text-lg font-extrabold text-emerald-900 mt-1">
+                    {(referralOverview?.earnedCommissionVnd ?? 0).toLocaleString("vi-VN")} đ
+                  </div>
+                </div>
+                <div className="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200/70">
+                  <div className="text-[11px] text-amber-800 font-medium">Hoa hồng chờ duyệt</div>
+                  <div className="text-lg font-extrabold text-amber-900 mt-1">
+                    {(referralOverview?.pendingCommissionVnd ?? 0).toLocaleString("vi-VN")} đ
+                  </div>
+                </div>
+              </div>
+
+              {referralOverview?.recentReferrals && referralOverview.recentReferrals.length > 0 && (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-100 text-[11px] text-slate-400 uppercase">
+                        <th className="py-2 pr-3 font-semibold">Mã đơn</th>
+                        <th className="py-2 pr-3 font-semibold">Dịch vụ</th>
+                        <th className="py-2 pr-3 font-semibold text-right">Giá trị</th>
+                        <th className="py-2 font-semibold text-right">Hoa hồng CTV</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {referralOverview.recentReferrals.slice(0, 5).map((r) => (
+                        <tr key={r.id}>
+                          <td className="py-2 pr-3 font-mono font-bold text-slate-800">{r.bookingCode}</td>
+                          <td className="py-2 pr-3 text-slate-600 truncate max-w-[200px]">{r.title}</td>
+                          <td className="py-2 pr-3 text-right text-slate-700">
+                            {Number(r.finalAmount).toLocaleString("vi-VN")} đ
+                          </td>
+                          <td className="py-2 text-right font-bold text-emerald-700">
+                            +{Number(r.commissionVnd).toLocaleString("vi-VN")} đ
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
             {/* 3. Ưu đãi dành riêng cho bạn (4 Member Offer Cards) */}
             <StayeaClubOffersSection
               onClaimOffer={handleClaimOffer}
@@ -285,9 +435,19 @@ export function StayeaClubPage({ onNavigate }: StayeaClubPageProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    showToast(`Đã nhận ưu đãi "${selectedOffer.title}"`)
+                  onClick={async () => {
+                    const offer = selectedOffer
+                    const claimed = await stayeaApi.claimClubPerk({
+                      offerId: offer.id,
+                      title: offer.title,
+                      discount: offer.badgeText || "-10%",
+                    })
                     setSelectedOffer(null)
+                    if (claimed) {
+                      showToast(`Đã lưu ưu đãi "${offer.title}" (Mã: ${claimed.code || "CLUB"})`)
+                    } else {
+                      showToast("Vui lòng đăng nhập để lưu đặc quyền vào tài khoản.")
+                    }
                   }}
                   className="px-5 py-2 rounded-xl text-xs font-semibold bg-[#0a2540] text-white hover:bg-[#07192c] transition shadow-xs"
                 >

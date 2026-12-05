@@ -168,6 +168,10 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
       const pathname = window.location.pathname.replace(/^\//, "").toLowerCase()
       const pathSegment = pathname.split("/")[0]
       if (pathSegment && pathSegment !== "") {
+        if (!isDetectedAdmin && (pathSegment.startsWith("admin-") || pathSegment === "admin" || pathSegment === "dashboard" || pathSegment === "stayea")) {
+          window.location.replace("/stayea/bookings")
+          return "home"
+        }
         if (pathSegment.startsWith("admin-")) return pathSegment as PageType
         if (pathSegment === "dashboard") return "dashboard"
         if (pathSegment === "admin") return "admin-bookings"
@@ -215,11 +219,11 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
       }
       const params = new URLSearchParams(window.location.search)
       const pageParam = params.get("page")
-      if (pageParam) return pageParam as PageType
+      if (pageParam && (isDetectedAdmin || !pageParam.startsWith("admin"))) return pageParam as PageType
       const tabParam = params.get("tab")
-      if (tabParam && tabParam.startsWith("admin-")) return tabParam as PageType
+      if (isDetectedAdmin && tabParam && tabParam.startsWith("admin-")) return tabParam as PageType
       const hash = window.location.hash.replace("#", "").toLowerCase()
-      if (hash && hash.startsWith("admin-")) return hash as PageType
+      if (isDetectedAdmin && hash && hash.startsWith("admin-")) return hash as PageType
       if (hash === "host" || hash === "chu-nha") return "host"
       if (hash === "partner" || hash === "doi-tac") return "partner"
       if (hash === "partner-portal" || hash === "partner-hub" || hash === "hub" || hash === "portal") return "partner-portal"
@@ -231,9 +235,6 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
       if (hash === "transport" || hash === "di-chuyen") return "transport"
       if (hash === "deals" || hash === "uu-dai") return "deals"
       if (hash === "phu-quoc" || hash === "explore") return "phu-quoc"
-
-      const savedPage = localStorage.getItem("stayea_active_page")
-      if (savedPage && savedPage !== "home") return savedPage as PageType
     }
     return "home"
   })
@@ -250,9 +251,6 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
   React.useEffect(() => {
     if (typeof window === "undefined") return
     try {
-      try {
-        localStorage.setItem("stayea_active_page", pageState)
-      } catch {}
 
       if (pageState === "service-detail") {
         const itemType = selectedServiceItem?.type || "stay"
@@ -316,6 +314,20 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
       role: "customer",
     }
   })
+
+  // Capture CTV / Referral code from ?ref=... URL parameter across landing visits
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    try {
+      const params = new URLSearchParams(window.location.search)
+      const refCode = params.get("ref")
+      if (refCode && refCode.trim().length >= 4) {
+        window.localStorage.setItem("stayea_ref_code", refCode.trim().toUpperCase())
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
 
   // Listen to auth state changes across the entire app
   React.useEffect(() => {
@@ -1396,6 +1408,13 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
         />
       )
     }
+  }
+
+  if (!isDetectedAdmin && (currentPage.startsWith("admin-") || currentPage === "admin" || currentPage === "dashboard")) {
+    if (typeof window !== "undefined") {
+      window.location.replace("/stayea/bookings")
+    }
+    return null
   }
 
   if (currentPage === "admin-settings") {

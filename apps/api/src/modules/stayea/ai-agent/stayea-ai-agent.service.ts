@@ -147,11 +147,11 @@ export class StayeaAiAgentService {
     this.routerUrl =
       this.configService.get<string>("AI_ROUTER_URL") ||
       process.env.AI_ROUTER_URL ||
-      "http://127.0.0.1:20128/v1"
+      ""
     this.routerKey =
       this.configService.get<string>("AI_ROUTER_KEY") ||
       process.env.AI_ROUTER_KEY ||
-      "sk-tiodev-chatbot-secret"
+      ""
     this.modelName =
       this.configService.get<string>("AI_ROUTER_MODEL") ||
       process.env.AI_ROUTER_MODEL ||
@@ -545,13 +545,17 @@ QUY TẮC BẮT BUỘC VỀ DỮ LIỆU & ĐIỀU KHOẢN PHÁP LÝ (TUYỆT Đ�
       dynamicSystemPrompt = this.formatDynamicCatalogPrompt(basePrompt, catalogData)
     }
 
-    // Prepare message payload
-    const outboundMessages: ChatMessage[] = [
-      { role: "system", content: dynamicSystemPrompt },
-      ...rawMessages.map((m) => ({
+    // Prepare message payload — strictly restrict client-provided roles to user/assistant
+    const safeClientMessages: ChatMessage[] = rawMessages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({
         role: m.role,
         content: m.content || "",
-      })),
+      }))
+
+    const outboundMessages: ChatMessage[] = [
+      { role: "system", content: dynamicSystemPrompt },
+      ...safeClientMessages,
     ]
 
     const modelToUse = config.model || this.modelName
@@ -868,27 +872,39 @@ QUY TẮC BẮT BUỘC VỀ DỮ LIỆU & ĐIỀU KHOẢN PHÁP LÝ (TUYỆT Đ�
       payload.tool_choice = "auto"
     }
 
-    const res = await fetch(`${this.routerUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${this.routerKey || "sk-tiodev-chatbot-secret"}`,
-      },
-      body: JSON.stringify(payload),
-    })
-
-    const rawText = await res.text()
-
-    if (!res.ok) {
-      throw new Error(`AI Gateway error HTTP ${res.status}: ${rawText.slice(0, 200)}`)
+    if (!this.routerUrl) {
+      throw new Error("AI_ROUTER_URL chưa được cấu hình")
     }
 
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 25_000)
+
     try {
-      // 9router streaming or SSE responses may append "\ndata: [DONE]\n\n"
-      const cleanJsonText = (rawText.split("\ndata: [DONE]")[0] || "").trim()
-      return JSON.parse(cleanJsonText)
-    } catch {
-      return JSON.parse(rawText)
+      const res = await fetch(`${this.routerUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(this.routerKey ? { Authorization: `Bearer ${this.routerKey}` } : {}),
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      })
+
+      const rawText = await res.text()
+
+      if (!res.ok) {
+        throw new Error(`AI Gateway error HTTP ${res.status}: ${rawText.slice(0, 200)}`)
+      }
+
+      try {
+        // 9router streaming or SSE responses may append "\ndata: [DONE]\n\n"
+        const cleanJsonText = (rawText.split("\ndata: [DONE]")[0] || "").trim()
+        return JSON.parse(cleanJsonText)
+      } catch {
+        return JSON.parse(rawText)
+      }
+    } finally {
+      clearTimeout(timeoutId)
     }
   }
 
@@ -938,7 +954,7 @@ QUY TẮC BẮT BUỘC VỀ DỮ LIỆU & ĐIỀU KHOẢN PHÁP LÝ (TUYỆT Đ�
 Hiện tại hệ thống STAYEA đang cung cấp các dịch vụ thực tế phục vụ chuyến đi của quý khách:
 
 🏡 **1. Lưu trú & Biệt thự nghỉ dưỡng (Đang mở bán trực tiếp)**:
-${staysList || "• **Teest Villa**: 1.500.000 ₫/đêm (Dương Đông, Phú Quốc)\n• **Teesst 22**: 1.500.000 ₫/đêm (Dương Đông, Phú Quốc)"}
+${staysList || "• Hiện đang cập nhật danh sách villa/homestay trống phòng theo ngày của quý khách."}
 
 🚗 **2. Thuê xe tự lái 4-7 chỗ & Đón tiễn sân bay**: Đội xe đối tác đang được chuẩn bị hoàn thiện để mở đặt trực tiếp (có nhận điều phối theo yêu cầu riêng).
 
@@ -946,8 +962,7 @@ ${staysList || "• **Teest Villa**: 1.500.000 ₫/đêm (Dương Đông, Phú Q
 
 Anh/chị đang quan tâm đến biệt thự nghỉ dưỡng hay cần tư vấn dịch vụ nào để em hỗ trợ giữ chỗ gửi Quản trị viên STAYEA duyệt ngay ạ?`,
         suggestedActions: [
-          "Đặt Teest Villa (1.500.000 ₫)",
-          "Đặt Teesst 22 (1.500.000 ₫)",
+          "Tìm villa gần biển Phú Quốc",
           "Thuê xe tự lái Phú Quốc",
           "Tư vấn tour cano",
         ],
@@ -998,11 +1013,11 @@ Anh/chị đang quan tâm đến biệt thự nghỉ dưỡng hay cần tư vấ
         .join("\n")
 
       return {
-        reply: `Dạ STAYEA hiện có các biệt thự & homestay tuyệt đẹp ven biển Phú Quốc sẵn sàng đón khách:\n\n${listStr || "• **Teest Villa**: 1.500.000 ₫/đêm\n• **Teesst 22**: 1.500.000 ₫/đêm"}\n\nAnh/chị dự định đi vào ngày nào, ở mấy đêm và có bao nhiêu thành viên để em giữ chỗ gửi Admin STAYEA duyệt ngay ạ?`,
+        reply: `Dạ STAYEA hiện có các biệt thự & homestay tuyệt đẹp ven biển Phú Quốc sẵn sàng đón khách:\n\n${listStr || "• Vui lòng cho em biết ngày nhận/trả phòng và số khách để em lọc căn trống phù hợp nhất ạ."}\n\nAnh/chị dự định đi vào ngày nào, ở mấy đêm và có bao nhiêu thành viên để em giữ chỗ gửi Admin STAYEA duyệt ngay ạ?`,
         suggestedActions: [
-          "Đặt Teest Villa (1.500.000 ₫)",
-          "Đặt Teesst 22 (1.500.000 ₫)",
-          "Xem vị trí biệt thự",
+          "Tìm villa có hồ bơi riêng",
+          "Tìm phòng khu vực Dương Đông",
+          "Xem ưu đãi lưu trú",
         ],
       }
     }
@@ -1043,15 +1058,13 @@ Anh/chị đang quan tâm đến biệt thự nghỉ dưỡng hay cần tư vấ
       reply: `Dạ em chào anh/chị! Em là STAYEA Concierge - Trợ lý thông minh hệ thống du lịch Phú Quốc.
 
 Em có thể hỗ trợ anh/chị:
-1. 🏡 **Tìm & đặt biệt thự nghỉ dưỡng** (Hiện có sẵn:
-${staysSummary || "• **Teest Villa**: 1.500.000 ₫/đêm\n• **Teesst 22**: 1.500.000 ₫/đêm"})
+1. 🏡 **Tìm & đặt biệt thự nghỉ dưỡng**${staysSummary ? ` (Nổi bật:\n${staysSummary})` : ""}
 2. 🚗 **Thuê xe tự lái 4-7 chỗ** hoặc xe đón tiễn sân bay Phú Quốc.
 3. 🚤 **Tour cano 4 đảo**, lặn ngắm san hô và trải nghiệm độc bản.
 
 Anh/chị chỉ cần để lại nhu cầu cùng SĐT, em sẽ lên đơn chuyển Admin STAYEA duyệt và điều phối đối tác phục vụ ngay ạ!`,
       suggestedActions: [
-        "Đặt Teest Villa",
-        "Đặt Teesst 22",
+        "Tìm biệt thự nghỉ dưỡng Phú Quốc",
         "Thuê xe 7 chỗ tự lái",
         "Tour cano 4 đảo",
       ],
@@ -1062,9 +1075,20 @@ Anh/chị chỉ cần để lại nhu cầu cùng SĐT, em sẽ lên đơn chuy�
    * Health status of AI Engine (White-labeled)
    */
   async checkHealth() {
+    if (!this.routerUrl) {
+      return {
+        status: "degraded",
+        service: "STAYEA AI Engine",
+        available: false,
+        timestamp: new Date().toISOString(),
+      }
+    }
+    const controller = new AbortController()
+    const timeoutId = setTimeout(() => controller.abort(), 5_000)
     try {
       const res = await fetch(`${this.routerUrl}/models`, {
         headers: this.routerKey ? { Authorization: `Bearer ${this.routerKey}` } : {},
+        signal: controller.signal,
       })
       const isOnline = res.ok
       return {
@@ -1080,6 +1104,8 @@ Anh/chị chỉ cần để lại nhu cầu cùng SĐT, em sẽ lên đơn chuy�
         available: false,
         timestamp: new Date().toISOString(),
       }
+    } finally {
+      clearTimeout(timeoutId)
     }
   }
 }

@@ -19,11 +19,10 @@ import type {
   RevenueTimelinePoint,
 } from "./stayea-admin-revenue-mock-data"
 import { RevenueKpiCards } from "./components/revenue-kpi-cards"
-import { RevenueFilterBar } from "./components/revenue-filter-bar"
 import { RevenueCharts } from "./components/revenue-charts"
 import { RevenueOrdersTable } from "./components/revenue-orders-table"
 import { RevenueRightSidebar } from "./components/revenue-right-sidebar"
-import { ExportReportModal } from "./components/export-report-modal"
+
 
 interface StayeaAdminRevenuePageProps {
   onNavigateLanding?: () => void
@@ -35,23 +34,19 @@ export function StayeaAdminRevenuePage({
   onNavigateTab,
 }: StayeaAdminRevenuePageProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const [isExportModalOpen, setIsExportModalOpen] = useState(false)
 
-  // Filters state
-  const [dateRange, setDateRange] = useState("01/06/2024 - 31/08/2024")
-  const [selectedCategory, setSelectedCategory] = useState("Tất cả loại hình")
-  const [selectedLocation, setSelectedLocation] = useState("Tất cả địa điểm")
-  const [selectedPartner, setSelectedPartner] = useState("Tất cả đối tác")
 
   const [ordersList, setOrdersList] = useState<RevenueOrderItem[]>([])
+  const [receipts, setReceipts] = useState<Awaited<ReturnType<typeof stayeaApi.getReconciliationReceipts>> | null>(null)
+  const [receiptError, setReceiptError] = useState(false)
   const [realTimeline, setRealTimeline] = useState<RevenueTimelinePoint[]>([])
   const [revenueKpis, setRevenueKpis] = useState<RevenueKpiItem[]>([
     {
       id: "total-revenue",
       title: "Tổng doanh thu",
-      value: "0 ₫",
-      trendPercent: "0%",
-      trendLabel: "dữ liệu thực tế",
+      value: "—",
+      trendPercent: "",
+      trendLabel: "30 ngày gần nhất",
       isPositive: true,
       icon: "wallet",
       colorTheme: "green",
@@ -59,9 +54,9 @@ export function StayeaAdminRevenuePage({
     {
       id: "paid-revenue",
       title: "Doanh thu đã thanh toán",
-      value: "0 ₫",
-      trendPercent: "0%",
-      trendLabel: "đã đối soát",
+      value: "—",
+      trendPercent: "",
+      trendLabel: "30 ngày gần nhất",
       isPositive: true,
       icon: "paid",
       colorTheme: "blue",
@@ -69,19 +64,19 @@ export function StayeaAdminRevenuePage({
     {
       id: "pending-revenue",
       title: "Doanh thu chờ thanh toán",
-      value: "0 ₫",
-      trendPercent: "0%",
-      trendLabel: "cần thu",
+      value: "—",
+      trendPercent: "",
+      trendLabel: "30 ngày gần nhất",
       isPositive: true,
       icon: "pending",
       colorTheme: "orange",
     },
     {
       id: "platform-commission",
-      title: "Hoa hồng nền tảng (12%)",
-      value: "0 ₫",
-      trendPercent: "0%",
-      trendLabel: "phí hệ thống",
+      title: "Hoa hồng đơn hoàn tất",
+      value: "—",
+      trendPercent: "",
+      trendLabel: "30 ngày gần nhất",
       isPositive: true,
       icon: "commission",
       colorTheme: "purple",
@@ -100,146 +95,41 @@ export function StayeaAdminRevenuePage({
           const mappedPoints: RevenueTimelinePoint[] = analytics.timeline.map((p: any) => ({
             date: p.date,
             fullDate: p.fullDate,
-            totalRevenue: p.totalRevenue,
-            paidRevenue: p.paidRevenue,
-            totalFormatted: p.totalFormatted || new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(p.totalRevenue),
-            paidFormatted: p.paidFormatted || new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(p.paidRevenue),
+            totalRevenue: p.totalRevenue / 1_000_000,
+            paidRevenue: p.paidRevenue / 1_000_000,
+            displayTotal: p.totalFormatted || new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(p.totalRevenue),
+            displayPaid: p.paidFormatted || new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(p.paidRevenue),
           }))
           setRealTimeline(mappedPoints)
         }
-        if (Array.isArray(bookings) && bookings.length > 0) {
-          let totalRev = 0
-          let paidRev = 0
-          let pendingRev = 0
-
-          const mapped: RevenueOrderItem[] = bookings.map((b: any, idx: number) => {
-            const amount = Number(b.totalAmount || b.total_price) || 0
-            const pst = (b.paymentStatus || b.status || "").toLowerCase()
-            const isPaid = pst === "paid" || pst === "đã thanh toán" || pst === "confirmed" || pst === "completed"
-            
-            totalRev += amount
-            if (isPaid) {
-              paidRev += amount
-            } else {
-              pendingRev += amount
-            }
-
-            const commission = Math.round(amount * 0.12) // 12% standard platform fee
-
-            return {
-              id: b.id || `order-${idx}`,
-              orderCode: b.bookingCode || b.booking_code || `ORD-${1000 + idx}`,
-              title: b.title || b.propertyName || "Dịch vụ STAYEA",
-              category: b.serviceType || "Lưu trú & Nghỉ dưỡng",
-              imageUrl: b.image || "/about/team-1.jpg",
-              customerName: b.contactName || b.guestName || "Khách hàng",
-              bookingDate: b.checkInDate ? new Date(b.checkInDate).toLocaleDateString("vi-VN") : "Hôm nay",
-              totalAmount: amount,
-              totalFormatted: new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(amount),
-              status: isPaid ? "paid" : "pending",
-              statusLabel: isPaid ? "Đã thanh toán" : "Chờ thanh toán",
-              commissionAmount: commission,
-              commissionFormatted: new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(commission),
-            }
-          })
-
-          setOrdersList(mapped)
-
-          const platformCommission = Math.round(totalRev * 0.12)
-          const fmt = (val: number) => new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(val)
-
-          setRevenueKpis([
-            {
-              id: "total-revenue",
-              title: "Tổng doanh thu",
-              value: fmt(totalRev),
-              trendPercent: "100%",
-              trendLabel: "dữ liệu thực tế",
-              isPositive: true,
-              icon: "wallet",
-              colorTheme: "green",
-            },
-            {
-              id: "paid-revenue",
-              title: "Doanh thu đã thanh toán",
-              value: fmt(paidRev),
-              trendPercent: "100%",
-              trendLabel: "đã đối soát",
-              isPositive: true,
-              icon: "paid",
-              colorTheme: "blue",
-            },
-            {
-              id: "pending-revenue",
-              title: "Doanh thu chờ thanh toán",
-              value: fmt(pendingRev),
-              trendPercent: "0%",
-              trendLabel: "cần thu",
-              isPositive: true,
-              icon: "pending",
-              colorTheme: "orange",
-            },
-            {
-              id: "platform-commission",
-              title: "Hoa hồng nền tảng (12%)",
-              value: fmt(platformCommission),
-              trendPercent: "12%",
-              trendLabel: "phí hệ thống",
-              isPositive: true,
-              icon: "commission",
-              colorTheme: "purple",
-            },
-          ])
-        } else {
-          setOrdersList([])
-          setRevenueKpis([
-            {
-              id: "total-revenue",
-              title: "Tổng doanh thu",
-              value: "0 ₫",
-              trendPercent: "0%",
-              trendLabel: "dữ liệu thực tế",
-              isPositive: true,
-              icon: "wallet",
-              colorTheme: "green",
-            },
-            {
-              id: "paid-revenue",
-              title: "Doanh thu đã thanh toán",
-              value: "0 ₫",
-              trendPercent: "0%",
-              trendLabel: "đã đối soát",
-              isPositive: true,
-              icon: "paid",
-              colorTheme: "blue",
-            },
-            {
-              id: "pending-revenue",
-              title: "Doanh thu chờ thanh toán",
-              value: "0 ₫",
-              trendPercent: "0%",
-              trendLabel: "cần thu",
-              isPositive: true,
-              icon: "pending",
-              colorTheme: "orange",
-            },
-            {
-              id: "platform-commission",
-              title: "Hoa hồng nền tảng (12%)",
-              value: "0 ₫",
-              trendPercent: "0%",
-              trendLabel: "phí hệ thống",
-              isPositive: true,
-              icon: "commission",
-              colorTheme: "purple",
-            },
-          ])
+        const currency = (amount: number) => new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(amount)
+        if (analytics?.kpis) {
+          const { totalRevenue, paidRevenue, pendingRevenue, platformCommission } = analytics.kpis
+          const amounts: Record<string, number> = { "total-revenue": totalRevenue, "paid-revenue": paidRevenue,
+            "pending-revenue": pendingRevenue, "platform-commission": platformCommission }
+          setRevenueKpis(cards => cards.map(card => ({ ...card, value: currency(amounts[card.id] ?? 0) })))
         }
+        setOrdersList(bookings.map(b => {
+          const amount = Number(b.finalAmount)
+          const commission = Number(b.commissionEarned)
+          const paid = b.paymentStatus === "paid"
+          const closed = b.status === "cancelled" || b.status === "refunded"
+          return {
+            id: b.id, orderCode: b.bookingCode, title: b.title, category: b.bookingType,
+            imageUrl: b.image || "/about/team-1.jpg", customerName: b.details?.contactInfo?.fullName || "—",
+            bookingDate: new Date(b.createdAt).toLocaleDateString("vi-VN"), totalAmount: closed ? 0 : amount,
+            totalFormatted: currency(amount), status: b.status === "refunded" ? "refunded" : paid ? "paid" : "pending",
+            statusLabel: b.status === "refunded" ? "Đã hoàn tiền" : b.status === "cancelled" ? "Đã hủy" : paid ? "Đã thanh toán" : "Chờ thanh toán",
+            commissionAmount: commission, commissionFormatted: currency(commission),
+            paymentMethod: b.paymentMethod, location: b.destination,
+          }
+        }))
       } catch (err) {
         console.error("Error fetching revenue bookings:", err)
       }
     }
 
+    void stayeaApi.getReconciliationReceipts().then(setReceipts).catch(() => setReceiptError(true))
     fetchRevenueData()
   }, [])
 
@@ -270,7 +160,7 @@ export function StayeaAdminRevenuePage({
     const counts: Record<string, number> = {}
     let total = 0
     ordersList.forEach((order) => {
-      const method = "Chuyển khoản ngân hàng"
+      const method = order.paymentMethod === "checkin" ? "Trực tiếp với đối tác" : order.paymentMethod || "Chưa xác định"
       const val = order.totalAmount || 0
       counts[method] = (counts[method] || 0) + val
       total += val
@@ -290,7 +180,7 @@ export function StayeaAdminRevenuePage({
     const counts: Record<string, number> = {}
     let total = 0
     ordersList.forEach((order) => {
-      const loc = "Phú Quốc"
+      const loc = order.location || "Chưa xác định"
       const val = order.totalAmount || 0
       counts[loc] = (counts[loc] || 0) + val
       total += val
@@ -307,14 +197,16 @@ export function StayeaAdminRevenuePage({
 
   const totalRevenueFormatted = revenueKpis.find((k) => k.id === "total-revenue")?.value || "0 ₫"
 
-  const handleExport = (options: {
-    format: "xlsx" | "pdf" | "csv"
-    timeframe: string
-    includePartners: boolean
-  }) => {
-    toast.success("Xuất báo cáo thành công!", {
-      description: `Đã tạo tệp báo cáo định dạng .${options.format.toUpperCase()} cho kỳ ${options.timeframe}.`,
-    })
+  const downloadOrders = (orders: RevenueOrderItem[]) => {
+    const header = ["Mã đơn", "Giá trị đơn", "Trạng thái", "Hoa hồng đã ghi nhận (VND)"]
+    const rows = orders.map(o => [o.orderCode, o.totalFormatted, o.statusLabel, String(o.commissionAmount)])
+    const csv = [header, ...rows].map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(",")).join("\r\n")
+    const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }))
+    const link = document.createElement("a")
+    link.href = url
+    link.download = "stayea-doi-soat.csv"
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   const handleOrderAction = (order: RevenueOrderItem, action: string) => {
@@ -323,23 +215,19 @@ export function StayeaAdminRevenuePage({
         description: `${order.title} • Khách hàng: ${order.customerName} • Tổng tiền: ${order.totalFormatted}`,
       })
     } else if (action === "invoice") {
-      toast.success(`Đã xuất phiếu đối soát cho đơn ${order.orderCode}`)
+      downloadOrders([order])
     } else if (action === "refund") {
-      toast.warning(`Đã tạo yêu cầu hoàn tiền cho đơn ${order.orderCode}`)
+      window.location.assign("/stayea/bookings")
     }
   }
 
   const handleQuickAction = (actionId: string) => {
     if (actionId === "action-export") {
-      setIsExportModalOpen(true)
+      downloadOrders(ordersList)
     } else if (actionId === "action-reconcile") {
-      toast.info("Đối soát với đối tác", {
-        description: "Mở bảng đối soát hoa hồng và công nợ với các đơn vị tour/trải nghiệm.",
-      })
+      document.getElementById("bank-reconciliation")?.scrollIntoView({ behavior: "smooth" })
     } else if (actionId === "action-refund") {
-      toast.info("Quản lý hoàn tiền / hủy đơn", {
-        description: "Xem danh sách các yêu cầu hoàn hủy đang chờ duyệt.",
-      })
+      window.location.assign("/stayea/bookings")
     } else if (actionId === "action-payment-settings") {
       toast.info("Cài đặt phương thức thanh toán", {
         description: "Cấu hình cổng thanh toán Ví Stayea, Thẻ tín dụng và QR MoMo/ZaloPay.",
@@ -401,37 +289,20 @@ export function StayeaAdminRevenuePage({
                     Doanh thu & Thanh toán
                   </h1>
                   <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                    Theo dõi doanh thu, quản lý thanh toán và đối soát với đối tác cho các trải nghiệm và tour.
+                    Doanh thu và hoa hồng trong 30 ngày gần nhất. Danh sách bên dưới hiển thị các đơn gần đây.
                   </p>
                 </div>
 
                 {/* Primary Action Button: Xuất báo cáo */}
                 <button
                   type="button"
-                  onClick={() => setIsExportModalOpen(true)}
+                  onClick={() => downloadOrders(ordersList)}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#007a48] hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer w-fit shrink-0"
                 >
                   <Download className="w-4 h-4 stroke-[2.2]" />
-                  <span>Xuất báo cáo</span>
+                  <span>Xuất danh sách đơn (CSV)</span>
                 </button>
               </div>
-
-              {/* Filter Bar */}
-              <RevenueFilterBar
-                dateRange={dateRange}
-                selectedCategory={selectedCategory}
-                selectedLocation={selectedLocation}
-                selectedPartner={selectedPartner}
-                onDateRangeChange={setDateRange}
-                onCategoryChange={setSelectedCategory}
-                onLocationChange={setSelectedLocation}
-                onPartnerChange={setSelectedPartner}
-                onOpenAdvancedFilter={() => {
-                  toast.info("Bộ lọc nâng cao", {
-                    description: "Mở tùy chọn lọc theo cổng thanh toán, biên độ hoa hồng và trạng thái đối soát.",
-                  })
-                }}
-              />
 
               {/* KPI Cards Row (4 cards in a row) */}
               <RevenueKpiCards stats={revenueKpis} />
@@ -450,11 +321,19 @@ export function StayeaAdminRevenuePage({
                 }}
               />
 
+              <section id="bank-reconciliation" className="rounded-2xl border bg-white p-4">
+                <h2 className="font-semibold">Chuyển khoản cần đối soát</h2>
+                <p className="text-sm text-slate-600">Tối đa 100 giao dịch gần nhất có mã đơn khớp nhưng sai số tiền, đến muộn hoặc thanh toán trùng.</p>
+                {receipts?.length ? <ul className="mt-2 divide-y text-sm">{receipts.map(r => <li key={r.reference} className="py-2">
+                  <strong>{r.bookingCode}</strong> · {new Date(r.receivedAt).toLocaleString("vi-VN")} · Mã ngân hàng {r.reference}<br />
+                  Đã nhận {Number(r.amount).toLocaleString("vi-VN")} ₫ · Giá trị đơn {Number(r.expected).toLocaleString("vi-VN")} ₫
+                </li>)}</ul> : <p className="mt-2 text-sm">{receiptError ? "Không thể tải dữ liệu đối soát." : receipts ? "Chưa có giao dịch cần đối soát." : "Đang tải…"}</p>}
+              </section>
               {/* Orders & Settlement Data Table */}
               <RevenueOrdersTable
                 orders={ordersList}
                 onViewAll={() => {
-                  toast.info(`Xem toàn bộ danh sách đơn hàng và đối soát (${ordersList.length} đơn)`)
+                  window.location.assign("/stayea/bookings")
                 }}
                 onActionClick={handleOrderAction}
               />
@@ -465,7 +344,7 @@ export function StayeaAdminRevenuePage({
               <RevenueRightSidebar
                 paymentMethods={dynamicPaymentMethods}
                 locations={dynamicLocations}
-                quickActions={MOCK_QUICK_ACTIONS}
+                quickActions={MOCK_QUICK_ACTIONS.filter(a => ["action-export", "action-reconcile", "action-refund"].includes(a.id))}
                 onViewPaymentDetails={() => {
                   toast.info("Chi tiết phương thức thanh toán", {
                     description: dynamicPaymentMethods.length > 0
@@ -493,12 +372,6 @@ export function StayeaAdminRevenuePage({
         </main>
       </div>
 
-      {/* Export Report Modal */}
-      <ExportReportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        onExport={handleExport}
-      />
     </div>
   )
 }

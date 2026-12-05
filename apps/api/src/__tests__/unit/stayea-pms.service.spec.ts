@@ -9,7 +9,7 @@ describe("StayeaPmsService", () => {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([{ id: "rm-existing" }]),
+      limit: vi.fn().mockResolvedValue([{ id: "rm-101" }]),
     }
 
     const service = new StayeaPmsService(mockDb as any)
@@ -24,16 +24,9 @@ describe("StayeaPmsService", () => {
 
   it("detects room double-booking collision when creating reservation", async () => {
     const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi
-        .fn()
-        // First select: roomTypeId lookup
-        .mockResolvedValueOnce([{ id: "rt-1", basePrice: "1000000" }])
-        // Second select: room physical lookup
-        .mockResolvedValueOnce([{ id: "rm-101", roomNumber: "101", status: "vacant_clean" }])
-        // Third select: conflicting overlapping reservations
+      transaction: vi.fn(async callback => callback(mockDb)),
+      select: vi.fn().mockReturnThis(), from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValueOnce([{ id: "rt-1", maxOccupancy: 3 }]).mockReturnValueOnce({ for: vi.fn().mockResolvedValue([{ id: "rm-101", roomTypeId: "rt-1", roomNumber: "101", status: "vacant_clean" }]) })
         .mockResolvedValueOnce([{ id: "res-exist", code: "RES-202611-1234" }]),
     }
 
@@ -85,9 +78,11 @@ describe("StayeaPmsService", () => {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      limit: vi
-        .fn()
-        // 1. check service item inside tx
+      limit: vi.fn().mockReturnThis(),
+      for: vi.fn()
+        // 1. check folio inside tx
+        .mockResolvedValueOnce([mockFolio])
+        // 2. check service item inside tx
         .mockResolvedValueOnce([mockItem]),
       insert: vi.fn().mockReturnThis(),
       values: vi.fn().mockReturnThis(),
@@ -107,10 +102,6 @@ describe("StayeaPmsService", () => {
     }
 
     const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValueOnce([mockFolio]),
       transaction: vi.fn().mockImplementation(async (cb) => cb(mockTx)),
     }
 
@@ -160,7 +151,12 @@ describe("StayeaPmsService", () => {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValueOnce([mockFolio]),
+      limit: vi.fn().mockReturnThis(),
+      for: vi.fn()
+        // 1. check reservation inside tx
+        .mockResolvedValueOnce([mockReservation])
+        // 2. check folio inside tx
+        .mockResolvedValueOnce([mockFolio]),
       insert: vi.fn().mockReturnThis(),
       values: vi.fn().mockReturnThis(),
       update: vi.fn().mockReturnThis(),
@@ -175,15 +171,6 @@ describe("StayeaPmsService", () => {
     }
 
     const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi
-        .fn()
-        // 1. check reservation
-        .mockResolvedValueOnce([mockReservation])
-        // 2. check folio
-        .mockResolvedValueOnce([mockFolio]),
       transaction: vi.fn().mockImplementation(async (cb) => cb(mockTx)),
     }
 

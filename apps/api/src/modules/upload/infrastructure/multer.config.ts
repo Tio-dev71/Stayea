@@ -4,7 +4,7 @@ import path from 'node:path'
 import { HttpException, HttpStatus } from '@nestjs/common'
 import { diskStorage } from 'multer'
 
-import { ALLOWED_MIME_TYPES, MAX_FILE_SIZE, UPLOAD_DIR } from '@/modules/upload/upload.constants'
+import { ALLOWED_EXTENSIONS, ALLOWED_MIME_TYPES, MAX_FILE_SIZE, UPLOAD_DIR } from '@/modules/upload/upload.constants'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const multerConfig: Record<string, any> = {
@@ -15,8 +15,8 @@ export const multerConfig: Record<string, any> = {
       file: Express.Multer.File,
       cb: (error: Error | null, filename: string) => void,
     ) => {
-      const ext = path.extname(file.originalname)
-      cb(null, `${randomUUID()}${ext}`)
+      const ext = path.extname(file.originalname).toLowerCase()
+      cb(null, `${randomUUID()}${ALLOWED_EXTENSIONS.has(ext) ? ext : '.bin'}`)
     },
   }),
   limits: {
@@ -27,12 +27,13 @@ export const multerConfig: Record<string, any> = {
     file: Express.Multer.File,
     cb: (error: Error | null, acceptFile: boolean) => void,
   ) => {
-    if (ALLOWED_MIME_TYPES.test(file.mimetype)) {
+    const ext = path.extname(file.originalname).toLowerCase()
+    if (ALLOWED_MIME_TYPES.test(file.mimetype) && ALLOWED_EXTENSIONS.has(ext)) {
       cb(null, true)
     } else {
       cb(
         new HttpException(
-          `Unsupported file type: ${file.mimetype}. Allowed: images and PDF`,
+          `Unsupported file type: ${file.mimetype}. Allowed: JPG, PNG, WebP, GIF, PDF`,
           HttpStatus.UNPROCESSABLE_ENTITY,
         ),
         false,

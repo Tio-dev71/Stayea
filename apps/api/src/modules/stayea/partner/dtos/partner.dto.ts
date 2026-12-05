@@ -2,6 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger"
 import {
   IsArray,
   IsEnum,
+  IsInt,
+  Max,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -335,6 +337,21 @@ export class PartnerOrderRespondDto {
   @IsString()
   @IsOptional()
   note?: string
+
+  @ApiPropertyOptional({ example: "Nguyễn Văn Tài" })
+  @IsString()
+  @IsOptional()
+  driverName?: string
+
+  @ApiPropertyOptional({ example: "0909123456" })
+  @IsString()
+  @IsOptional()
+  driverPhone?: string
+
+  @ApiPropertyOptional({ example: "68A-246.89" })
+  @IsString()
+  @IsOptional()
+  vehiclePlate?: string
 }
 
 export class AdminApproveOrderDto {
@@ -357,7 +374,15 @@ export class AdminUpdatePartnerStatusDto {
   @ApiPropertyOptional({ example: 10 })
   @IsNumber()
   @IsOptional()
+  @Min(0)
+  @Max(100)
   commissionRate?: number
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(1000000000)
+  rentalCommissionPerDay?: number | null
 
   @ApiPropertyOptional({ example: "Hồ sơ giấy phép kinh doanh đầy đủ và hợp lệ" })
   @IsString()

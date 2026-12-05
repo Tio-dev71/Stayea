@@ -162,6 +162,8 @@ describe("stayea payment service", () => {
     }
 
     const mockTx = {
+      select: vi.fn().mockReturnThis(), from: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(),
+      for: vi.fn().mockResolvedValue([{ ...mockPendingBooking, status: "pending" }]),
       insert: vi.fn().mockReturnValue({
         values: vi.fn().mockResolvedValue([{ id: "tx-2" }]),
       }),
@@ -204,12 +206,13 @@ describe("stayea payment service", () => {
   })
 
   it("rejects payout request if user has no partner profile", async () => {
-    const mockDb = {
+    const mockDb: any = {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue([]),
     }
+    mockDb.transaction = vi.fn().mockImplementation(async (cb) => cb(mockDb))
 
     const service = new StayeaPaymentService(mockDb as any)
 
@@ -229,12 +232,13 @@ describe("stayea payment service", () => {
       bankAccountHolder: "NGUYEN VAN A",
     }
 
-    const mockDb = {
+    const mockDb: any = {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       limit: vi.fn().mockResolvedValue([mockPartner]),
     }
+    mockDb.transaction = vi.fn().mockImplementation(async (cb) => cb(mockDb))
 
     const service = new StayeaPaymentService(mockDb as any)
 
@@ -263,7 +267,7 @@ describe("stayea payment service", () => {
     ]
 
     let selectCount = 0
-    const mockDb = {
+    const mockDb: any = {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockImplementation(() => {
@@ -280,6 +284,7 @@ describe("stayea payment service", () => {
         return Promise.resolve(mockPayouts)
       }),
     }
+    mockDb.transaction = vi.fn().mockImplementation(async (cb) => cb(mockDb))
 
     const service = new StayeaPaymentService(mockDb as any)
 
@@ -305,7 +310,7 @@ describe("stayea payment service", () => {
     const mockPayouts: any[] = []
 
     let selectCount = 0
-    const mockDb = {
+    const mockDb: any = {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockImplementation(() => {
@@ -331,6 +336,7 @@ describe("stayea payment service", () => {
         }),
       }),
     }
+    mockDb.transaction = vi.fn().mockImplementation(async (cb) => cb(mockDb))
 
     const service = new StayeaPaymentService(mockDb as any)
 
@@ -385,5 +391,83 @@ describe("stayea payment service", () => {
     expect(updated?.status).toBe("paid")
     expect(updated?.adminNotes).toBe("Đã giải ngân qua VCB")
     expect(updated?.transactionRef).toBe("FT123456")
+  })
+
+  it("rejects underpaid payment webhook before confirming booking", async () => {
+    const mockBooking = {
+      id: "bk-underpaid",
+      bookingCode: "STA-202611-8888",
+      userId: "user-1",
+      finalAmount: "2000000",
+      status: "pending",
+      paymentStatus: "unpaid",
+    }
+
+    const mockDb = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockImplementation(() => Object.assign(Promise.resolve([mockBooking]), { for: async () => [{ ...mockBooking, status: "pending" }] })),
+      insert: vi.fn().mockReturnThis(),
+      values: vi.fn().mockResolvedValue(undefined),
+      update: vi.fn().mockReturnThis(),
+      set: vi.fn().mockReturnThis(),
+      returning: vi.fn().mockResolvedValue([]),
+      transaction: vi.fn(async (cb: any) => cb(mockDb)),
+    }
+
+    const service = new StayeaPaymentService(mockDb as any)
+    const sig = computeSignature("STA-202611-8888", 1000, "PAID")
+
+    await expect(
+      service.handlePaymentWebhook(
+        {
+          orderCode: "STA-202611-8888",
+          transactionRef: "TX-LOW",
+          amount: 1000,
+          status: "PAID",
+        },
+        sig
+      )
+    ).rejects.toThrow(BadRequestException)
+  })
+
+  it("rejects webhook for cancelled/expired booking", async () => {
+    const mockCancelledBooking = {
+      id: "bk-cancelled",
+      bookingCode: "STA-202611-7777",
+      userId: "user-1",
+      finalAmount: "2000000",
+      status: "cancelled",
+      paymentStatus: "unpaid",
+    }
+
+    const mockDb = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockImplementation(() => Object.assign(Promise.resolve([mockCancelledBooking]), { for: async () => [mockCancelledBooking] })),
+      insert: vi.fn().mockReturnThis(),
+      values: vi.fn().mockResolvedValue(undefined),
+      update: vi.fn().mockReturnThis(),
+      set: vi.fn().mockReturnThis(),
+      returning: vi.fn().mockResolvedValue([]),
+      transaction: vi.fn(async (cb: any) => cb(mockDb)),
+    }
+
+    const service = new StayeaPaymentService(mockDb as any)
+    const sig = computeSignature("STA-202611-7777", 2_000_000, "PAID")
+
+    await expect(
+      service.handlePaymentWebhook(
+        {
+          orderCode: "STA-202611-7777",
+          transactionRef: "TX-EXP",
+          amount: 2_000_000,
+          status: "PAID",
+        },
+        sig
+      )
+    ).rejects.toThrow(BadRequestException)
   })
 })

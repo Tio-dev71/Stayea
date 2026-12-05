@@ -20,17 +20,17 @@ export class StayeaRealtimeService {
   getChannelStream(targetChannel: string): Observable<{ data: string }> {
     const channelLower = (targetChannel || "global").toLowerCase().trim()
 
-    // 1. Filtered events stream
+    // 1. Strict channel filtering (never leak private partner/user/admin messages to global)
     const events$ = this.eventBus$.pipe(
       filter((msg) => {
         const msgChannel = (msg.channel || "").toLowerCase().trim()
-        return (
-          msgChannel === "global" ||
-          msgChannel === channelLower ||
-          channelLower === "global" ||
-          (channelLower === "admin" && msgChannel.startsWith("admin")) ||
-          msgChannel.startsWith(channelLower)
-        )
+        if (channelLower === "global") {
+          return msgChannel === "global"
+        }
+        if (channelLower === "admin") {
+          return msgChannel === "admin" || msgChannel.startsWith("admin:") || msgChannel === "global"
+        }
+        return msgChannel === channelLower || msgChannel === "global"
       }),
       map((msg) => ({
         data: JSON.stringify({

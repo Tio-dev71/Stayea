@@ -55,6 +55,7 @@ const QUICK_PROMPTS = [
 
 const CHAT_STORAGE_KEY = "stayea_ai_chat_history"
 const CONSULTANT_CONV_KEY = "stayea_consultant_conv_id"
+const CONSULTANT_SESSION_KEY = "stayea_chat_session_id"
 const CUSTOMER_CONTACT_KEY = "stayea_chat_customer_contact"
 
 const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
@@ -77,6 +78,7 @@ export function AiConciergeWidget() {
 
   // Human Consultant Messages
   const [consultantConvId, setConsultantConvId] = React.useState<string | null>(null)
+  const [consultantSessionId, setConsultantSessionId] = React.useState<string>("")
   const [consultantMessages, setConsultantMessages] = React.useState<ChatMessage[]>([
     {
       id: "consultant-welcome",
@@ -109,6 +111,16 @@ export function AiConciergeWidget() {
         setConsultantConvId(savedConv)
       }
 
+      let savedSession = window.localStorage.getItem(CONSULTANT_SESSION_KEY)
+      if (!savedSession) {
+        savedSession =
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? `chat_${crypto.randomUUID()}`
+            : `chat_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
+        window.localStorage.setItem(CONSULTANT_SESSION_KEY, savedSession)
+      }
+      setConsultantSessionId(savedSession)
+
       const savedContact = window.localStorage.getItem(CUSTOMER_CONTACT_KEY)
       if (savedContact) {
         const parsed = JSON.parse(savedContact)
@@ -132,28 +144,32 @@ export function AiConciergeWidget() {
   }, [messages])
 
   // Poll Consultant Messages when in consultant mode
-  const fetchConsultantMessages = React.useCallback(async (convId: string) => {
-    try {
-      const res = await stayeaApi.getChatMessages(convId, "participant")
-      if (res?.messages && Array.isArray(res.messages) && res.messages.length > 0) {
-        const mapped: ChatMessage[] = res.messages.map((m: any) => ({
-          id: m.id,
-          role: m.senderType === "admin" ? "admin" : "user",
-          senderName: m.senderName || (m.senderType === "admin" ? "STAYEA CSKH VIP" : "Quý khách"),
-          content: m.content,
-          timestamp: m.createdAt
-            ? new Date(m.createdAt).toLocaleTimeString("vi-VN", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-            : "Vừa xong",
-        }))
-        setConsultantMessages(mapped)
+  const fetchConsultantMessages = React.useCallback(
+    async (convId: string, sessionIdOverride?: string) => {
+      try {
+        const activeSession = sessionIdOverride || consultantSessionId || undefined
+        const res = await stayeaApi.getChatMessages(convId, "participant", activeSession)
+        if (res?.messages && Array.isArray(res.messages) && res.messages.length > 0) {
+          const mapped: ChatMessage[] = res.messages.map((m: any) => ({
+            id: m.id,
+            role: m.senderType === "admin" ? "admin" : "user",
+            senderName: m.senderName || (m.senderType === "admin" ? "STAYEA CSKH VIP" : "Quý khách"),
+            content: m.content,
+            timestamp: m.createdAt
+              ? new Date(m.createdAt).toLocaleTimeString("vi-VN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })
+              : "Vừa xong",
+          }))
+          setConsultantMessages(mapped)
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
-    }
-  }, [])
+    },
+    [consultantSessionId]
+  )
 
   React.useEffect(() => {
     if (chatMode === "consultant" && consultantConvId && isOpen) {
@@ -304,6 +320,7 @@ export function AiConciergeWidget() {
         } catch {}
 
         const res = await stayeaApi.startCustomerChat({
+          sessionId: consultantSessionId || undefined,
           customerName: contact.name,
           customerPhone: contact.phone,
           initialMessage: text,
@@ -312,16 +329,24 @@ export function AiConciergeWidget() {
 
         if (res?.conversation) {
           setConsultantConvId(res.conversation.id)
+          const actualSession = res.conversation.participantId || consultantSessionId
+          if (actualSession) {
+            setConsultantSessionId(actualSession)
+            try {
+              window.localStorage.setItem(CONSULTANT_SESSION_KEY, actualSession)
+            } catch {}
+          }
           try {
             window.localStorage.setItem(CONSULTANT_CONV_KEY, res.conversation.id)
           } catch {}
-          await fetchConsultantMessages(res.conversation.id)
+          await fetchConsultantMessages(res.conversation.id, actualSession)
         }
       } else {
         await stayeaApi.sendChatMessage(consultantConvId, {
           content: text,
           senderType: "customer",
           senderName: customerName.trim() || "Khách hàng",
+          sessionId: consultantSessionId || undefined,
         })
         await fetchConsultantMessages(consultantConvId)
       }

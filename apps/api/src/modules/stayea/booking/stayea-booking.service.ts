@@ -1,3 +1,6 @@
+import { restoreRedemption } from "./restore-redemption.js"
+import { createHash } from "node:crypto"
+import { partnerCommission } from "./partner-commission.js"
 import {
   BadRequestException,
   ConflictException,
@@ -10,7 +13,6 @@ import {
 import { EventEmitter2 } from "@nestjs/event-emitter"
 import { Cron, CronExpression } from "@nestjs/schedule"
 import {
-  stayeaAccommodationsTable,
   stayeaBookingsTable,
   stayeaClubProfilesTable,
   stayeaClubPointsTransactionsTable,
@@ -22,15 +24,31 @@ import {
   partnerProfilesTable,
   partnerServicesTable,
 } from "@workspace/database"
+import { checkSupply, calendarTime, lockSupply } from "./service-availability.js"
+import { bookingTransfer } from "../payment/booking-transfer.js"
 import dayjs from "dayjs"
-import { and, asc, desc, eq, gte, ilike, inArray, lte, ne, or, sql } from "drizzle-orm"
+import { getTableColumns, and, asc, desc, eq, gte, ilike, inArray, ne, or, sql } from "drizzle-orm"
 
 import { DB_TOKEN } from "@/app/database/db.port"
 import { ErrorCode } from "@/shared-kernel/infrastructure/enums/error-code"
 import { StayeaNotificationService } from "@/modules/stayea/notification/stayea-notification.service"
 
 import type { DrizzleDb } from "@/app/database/db.port"
-import type { BookingQueryDto, CreateBookingDto } from "@/modules/stayea/booking/dtos/booking.dto"
+import type {
+  BookingQueryDto,
+  CreateBookingDto,
+  TransportQuoteDto,
+} from "@/modules/stayea/booking/dtos/booking.dto"
+import {
+  calculateTransportQuote,
+  PHU_QUOC_ZONES,
+  POPULAR_PHU_QUOC_ROUTES,
+  STAYEA_AIRPORT_TRANSFER_ADDON_PRICES,
+  VEHICLE_CLASS_CONFIG,
+  type TransportTripType,
+  type TransportVehicleClass,
+  type TransportZoneId,
+} from "@/modules/stayea/booking/transport-pricing"
 
 @Injectable()
 export class StayeaBookingService {
@@ -40,7 +58,7 @@ export class StayeaBookingService {
     @Inject(DB_TOKEN) private readonly db: DrizzleDb,
     @Optional() private readonly eventEmitter?: EventEmitter2,
     @Optional() private readonly notificationService?: StayeaNotificationService
-  ) {}
+  ) { }
 
   /**
    * Create a new unified booking across Stays, Flights, Experiences, Packages
@@ -50,68 +68,158 @@ export class StayeaBookingService {
    * - Atomic DB transaction for point deduction, vouchers, and booking insertion
    */
   async createBooking(userId: string, dto: CreateBookingDto) {
-    // 1. Server-side price validation to prevent price tampering
-    let verifiedTotal = Number(dto.totalAmount)
-    if (dto.bookingType === "stay" && dto.details?.stayId) {
-      const [acc] = await this.db
-        .select()
-        .from(stayeaAccommodationsTable)
-        .where(eq(stayeaAccommodationsTable.id, dto.details.stayId))
-        .limit(1)
-      if (acc) {
-        const nights = dto.details.nightCount ?? 1
-        const pricePerNight = Number(acc.pricePerNight)
-        const expectedTotal = pricePerNight * nights
-        if (verifiedTotal <= 0 || Math.abs(verifiedTotal - expectedTotal) > 100) {
-          verifiedTotal = expectedTotal
-        }
-      }
-    } else if (dto.bookingType === "experience" && dto.details?.experienceId) {
-      const [exp] = await this.db
-        .select()
-        .from(stayeaExperiencesTable)
-        .where(eq(stayeaExperiencesTable.id, dto.details.experienceId))
-        .limit(1)
-      if (exp) {
-        const guestCount = dto.guestCount ?? 1
-        const pricePerGuest = Number(exp.price)
-        const expectedTotal = pricePerGuest * guestCount
-        if (verifiedTotal <= 0 || Math.abs(verifiedTotal - expectedTotal) > 100) {
-          verifiedTotal = expectedTotal
-        }
-      }
+    // 1. Validate dates & compute nights authoritatively server-side
+    const startMs = calendarTime(dto.startDate)
+    const endMs = calendarTime(dto.endDate)
+    const transportId = dto.details?.serviceId || dto.details?.stayId || dto.details?.metadata?.catalogItemId
+    const supplyKind = dto.bookingType === "stay" || (dto.bookingType === "combo" && dto.details?.stayId)
+      ? "stay" : dto.bookingType === "transport" && transportId ? "transport" : null
+    const supplyId = supplyKind === "stay" ? dto.details?.stayId : transportId
+    if (supplyKind && (typeof supplyId !== "string" || !supplyId.trim())) {
+      throw new BadRequestException("Vui lòng chọn dịch vụ từ danh mục.")
+    }
+    if (!Number.isSafeInteger(dto.guestCount ?? 1) || (dto.guestCount ?? 1) < 1) throw new BadRequestException("Số khách không hợp lệ.")
+    if (dto.bookingType === "stay" && endMs <= startMs) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: "Ngày trả phòng phải sau ngày nhận phòng ít nhất 1 đêm",
+      })
+    }
+    if (endMs < startMs) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: "Ngày kết thúc không được trước ngày bắt đầu",
+      })
     }
 
-    // 2. Execute atomic reservation inside a database transaction (SEC-003: prevents double booking race conditions)
-    return this.db.transaction(async (tx) => {
-      // Concurrency Gate: Atomically check for conflicting active or pending reservations
-      if (dto.bookingType === "stay" && dto.details?.stayId) {
-        const conflictingBookings = await tx
-          .select()
-          .from(stayeaBookingsTable)
-          .where(
-            and(
-              eq(stayeaBookingsTable.bookingType, "stay"),
-              ne(stayeaBookingsTable.status, "cancelled"),
-              ne(stayeaBookingsTable.status, "refunded"),
-              sql`(${stayeaBookingsTable.details}->>'stayId') = ${dto.details.stayId}`,
-              sql`${stayeaBookingsTable.startDate} < ${dto.endDate} AND ${stayeaBookingsTable.endDate} > ${dto.startDate}`
-            )
-          )
-          .limit(1)
+    const guestCount = Math.max(1, Number(dto.guestCount ?? 1))
 
-        const conflict = conflictingBookings[0]
-        if (conflict) {
-          throw new ConflictException({
-            code: ErrorCode.RESOURCE_CONFLICT,
-            message: `Chỗ nghỉ này đã có khách giữ chỗ hoặc đặt từ ${conflict.startDate} đến ${conflict.endDate}. Vui lòng chọn ngày khác.`,
-          })
+    // 2. Server-side price verification to prevent price tampering
+    let verifiedTotal = Number(dto.totalAmount)
+    if (verifiedTotal < 0 || Number.isNaN(verifiedTotal)) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: "Tổng tiền đặt dịch vụ không hợp lệ",
+      })
+    }
+
+    const bookingId = dto.requestId
+      ? "bk-" + createHash("sha256").update(JSON.stringify([userId, dto.requestId])).digest("hex")
+      : `bk-${crypto.randomUUID()}`
+    const fingerprint = dto.requestId ? createHash("sha256").update(JSON.stringify(dto)).digest("hex") : undefined
+    const afterCommit: Array<() => void> = []
+    const result = await this.db.transaction(async (tx) => {
+      if (dto.requestId) {
+        await lockSupply(tx, bookingId)
+        const [previous] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, bookingId)).limit(1)
+        if (previous) {
+          if (previous.details?.metadata?.requestFingerprint !== fingerprint) throw new ConflictException("Yêu cầu đặt lại đã thay đổi.")
+          if (previous.status === "cancelled" || previous.status === "refunded") throw new ConflictException("Đơn trước đã hết hiệu lực. Vui lòng tạo yêu cầu mới.")
+          return { ...previous, transfer: previous.paymentMethod === "vietqr" && previous.paymentStatus !== "paid" ? bookingTransfer(previous.bookingCode, Number(previous.finalAmount)) : undefined }
         }
+      }
+      const supply = supplyKind && typeof supplyId === "string"
+        ? await checkSupply(tx, supplyId, supplyKind, dto.startDate, dto.endDate, guestCount)
+        : null
+      if (supply) {
+        if (dto.details?.expectedBaseAmount !== undefined && dto.details.expectedBaseAmount !== supply.amount) {
+          throw new ConflictException("Giá theo ngày đã thay đổi. Vui lòng cập nhật báo giá trước khi đặt.")
+        }
+        verifiedTotal = supply.amount
+        if (dto.bookingType !== "combo") dto = { ...dto, title: supply.title, destination: supply.location }
+      }
+      if (dto.bookingType === "experience" && dto.details?.experienceId) {
+        const [exp] = await tx
+          .select()
+          .from(stayeaExperiencesTable)
+          .where(eq(stayeaExperiencesTable.id, dto.details.experienceId))
+          .limit(1)
+        if (exp) {
+          const pricePerGuest = Number(exp.price)
+          const expectedTotal = pricePerGuest * guestCount
+          if (verifiedTotal <= 0 || Math.abs(verifiedTotal - expectedTotal) > 100) {
+            verifiedTotal = expectedTotal
+          }
+        } else {
+          const [svc] = await tx
+            .select()
+            .from(partnerServicesTable)
+            .where(eq(partnerServicesTable.id, dto.details.experienceId))
+            .limit(1)
+          if (svc) {
+            verifiedTotal = Number(svc.price) * guestCount
+          }
+        }
+      } else if (dto.bookingType === "transport") {
+        const tq = dto.details?.transportQuote
+        if (!supply && !tq) throw new BadRequestException("Vui lòng chọn xe hoặc tuyến đưa đón.")
+        if (!supply && tq) {
+          if (!tq.pickupZone || !tq.dropoffZone || !tq.vehicleType) throw new BadRequestException("Thông tin tuyến chưa đầy đủ.")
+          const quote = calculateTransportQuote({
+            pickupZone: tq.pickupZone as TransportZoneId,
+            dropoffZone: tq.dropoffZone as TransportZoneId,
+            vehicleType: (tq.vehicleType || "sedan_4") as TransportVehicleClass,
+            tripType: (tq.tripType || "one_way") as TransportTripType,
+            pickupTime: tq.pickupTime,
+          })
+          verifiedTotal = quote.finalAmount
+        }
+      } else if (dto.bookingType === "combo") {
+        let bundleSum = 0
+        let bundleParts = 0
+        if (supply) {
+          bundleSum += supply.amount
+          bundleParts += 1
+        }
+        if (dto.details?.experienceId) {
+          const [exp] = await tx
+            .select()
+            .from(stayeaExperiencesTable)
+            .where(eq(stayeaExperiencesTable.id, dto.details.experienceId))
+            .limit(1)
+          if (exp) {
+            bundleSum += Number(exp.price) * guestCount
+            bundleParts += 1
+          } else {
+            const [svc] = await tx
+              .select()
+              .from(partnerServicesTable)
+              .where(eq(partnerServicesTable.id, dto.details.experienceId))
+              .limit(1)
+            if (svc) {
+              bundleSum += Number(svc.price) * guestCount
+              bundleParts += 1
+            }
+          }
+        }
+        const comboAddon = (dto.details as any)?.airportTransferAddon as
+          | keyof typeof STAYEA_AIRPORT_TRANSFER_ADDON_PRICES
+          | undefined
+        if (comboAddon && comboAddon in STAYEA_AIRPORT_TRANSFER_ADDON_PRICES) {
+          bundleSum += STAYEA_AIRPORT_TRANSFER_ADDON_PRICES[comboAddon]
+          bundleParts += 1
+        }
+        if (bundleSum > 0) {
+          // Apply 10% Combo Bundle discount when combining 2+ services
+          verifiedTotal = bundleParts >= 2 ? Math.round(bundleSum * 0.9) : bundleSum
+        }
+      }
+
+      // Add-on cross-sell: Airport Transfer PQC bundled into Stay or Package reservations
+      const addonType = (dto.details as any)?.airportTransferAddon as
+        | keyof typeof STAYEA_AIRPORT_TRANSFER_ADDON_PRICES
+        | undefined
+      if (
+        (dto.bookingType === "stay" || dto.bookingType === "package") &&
+        addonType &&
+        addonType in STAYEA_AIRPORT_TRANSFER_ADDON_PRICES
+      ) {
+        verifiedTotal += STAYEA_AIRPORT_TRANSFER_ADDON_PRICES[addonType]
       }
 
       // Blackout Dates check: Verify dates are not blocked by the partner in partnerInventoryTable
       const serviceId = dto.details?.stayId || dto.details?.experienceId
-      if (serviceId) {
+      if (!supply && serviceId) {
         const blackoutDates = await tx
           .select()
           .from(partnerInventoryTable)
@@ -120,7 +228,7 @@ export class StayeaBookingService {
               eq(partnerInventoryTable.serviceId, serviceId),
               eq(partnerInventoryTable.isAvailable, false),
               gte(partnerInventoryTable.date, dto.startDate),
-              lte(partnerInventoryTable.date, dto.endDate)
+              sql`${partnerInventoryTable.date} < ${dto.endDate}`
             )
           )
           .limit(1)
@@ -137,7 +245,7 @@ export class StayeaBookingService {
       let pointsDiscount = 0
       let validatedVoucherCode: string | null = null
 
-      // Voucher discount validation
+      // Voucher discount validation (date range, minSpend, usageLimit, per-user single-use)
       if (dto.voucherCode) {
         const cleanCode = dto.voucherCode.trim().toUpperCase()
         const [promo] = await tx
@@ -149,42 +257,99 @@ export class StayeaBookingService {
               eq(stayeaPromotionsTable.isActive, true)
             )
           )
-          .limit(1)
+          .limit(1).for("update")
 
         if (promo) {
-          const discountVal = Number(promo.discountValue)
-          if (promo.discountType === "percentage") {
-            const calc = (verifiedTotal * discountVal) / 100
-            const maxDisc = promo.maxDiscount ? Number(promo.maxDiscount) : Infinity
-            voucherDiscount = Math.min(calc, maxDisc)
-          } else {
-            voucherDiscount = Math.min(discountVal, verifiedTotal)
+          const now = new Date()
+          const [wallet] = await tx.select().from(stayeaUserVouchersTable)
+            .where(and(eq(stayeaUserVouchersTable.userId, userId), eq(stayeaUserVouchersTable.code, cleanCode))).limit(1)
+          if (wallet?.isUsed || (wallet?.expiresAt && wallet.expiresAt <= now)) throw new ConflictException("Voucher đã được sử dụng hoặc đã hết hạn.")
+          const withinStart = !promo.startDate || new Date(promo.startDate) <= now
+          const withinEnd = !promo.endDate || new Date(promo.endDate) >= now
+          const meetsMinSpend = !promo.minSpend || verifiedTotal >= Number(promo.minSpend)
+          const meetsCategory =
+            !promo.category ||
+            promo.category === "all" ||
+            promo.category === dto.bookingType
+
+          if (withinStart && withinEnd && meetsMinSpend && meetsCategory) {
+            const incremented = await tx
+              .update(stayeaPromotionsTable)
+              .set({
+                usedCount: sql`${stayeaPromotionsTable.usedCount} + 1`,
+              })
+              .where(
+                and(
+                  eq(stayeaPromotionsTable.id, promo.id),
+                  or(
+                    sql`${stayeaPromotionsTable.usageLimit} IS NULL`,
+                    sql`${stayeaPromotionsTable.usedCount} < ${stayeaPromotionsTable.usageLimit}`
+                  )
+                )
+              )
+              .returning()
+
+            if (incremented.length > 0) {
+              const discountVal = Number(promo.discountValue)
+              if (promo.discountType === "percentage") {
+                const calc = (verifiedTotal * discountVal) / 100
+                const maxDisc = promo.maxDiscount ? Number(promo.maxDiscount) : Infinity
+                voucherDiscount = Math.min(calc, maxDisc)
+              } else {
+                voucherDiscount = Math.min(discountVal, verifiedTotal)
+              }
+              validatedVoucherCode = promo.code
+            }
           }
-          validatedVoucherCode = promo.code
         }
       }
 
-      // Loyalty points redemption (1 point = 1,000 VND)
-      let pointsUsed = 0
-      if (dto.pointsToRedeem && dto.pointsToRedeem > 0) {
-        const [clubProfile] = await tx
-          .select()
+      if (dto.voucherCode && !validatedVoucherCode) throw new ConflictException("Mã ưu đãi đã hết hiệu lực hoặc không áp dụng cho đơn này.")
+
+      // CTV / Referral code validation & 5% welcome discount (max 150,000 VND)
+      let referralDiscount = 0
+      let validatedReferralCode: string | null = null
+      let referralOwnerUserId: string | null = null
+      const rawRefCode = String((dto.details as any)?.referralCode || "").trim().toUpperCase()
+      if (rawRefCode) {
+        const [refProfile] = await tx
+          .select({
+            userId: stayeaClubProfilesTable.userId,
+            cardCode: stayeaClubProfilesTable.cardCode,
+          })
           .from(stayeaClubProfilesTable)
-          .where(eq(stayeaClubProfilesTable.userId, userId))
+          .where(sql`upper(${stayeaClubProfilesTable.cardCode}) = ${rawRefCode}`)
           .limit(1)
 
-        if (clubProfile && clubProfile.pointsBalance >= dto.pointsToRedeem) {
-          pointsUsed = dto.pointsToRedeem
-          pointsDiscount = pointsUsed * 1000
+        if (refProfile && refProfile.userId !== userId) {
+          validatedReferralCode = refProfile.cardCode
+          referralOwnerUserId = refProfile.userId
+          referralDiscount = Math.min(Math.round(verifiedTotal * 0.05), 150_000)
+        }
+      }
 
-          // Atomically deduct points
-          await tx
-            .update(stayeaClubProfilesTable)
-            .set({
-              pointsBalance: clubProfile.pointsBalance - pointsUsed,
-              updatedAt: new Date(),
-            })
-            .where(eq(stayeaClubProfilesTable.userId, userId))
+      // Loyalty points redemption (1 point = 1,000 VND) with atomic balance guard
+      let pointsUsed = 0
+      if (dto.pointsToRedeem && dto.pointsToRedeem > 0) {
+        const ptsToUse = Math.min(Math.floor(dto.pointsToRedeem), Math.floor(Math.max(0, verifiedTotal - voucherDiscount - referralDiscount) / 1000))
+        const deductedRows = await tx
+          .update(stayeaClubProfilesTable)
+          .set({
+            pointsBalance: sql`${stayeaClubProfilesTable.pointsBalance} - ${ptsToUse}`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(stayeaClubProfilesTable.userId, userId),
+              gte(stayeaClubProfilesTable.pointsBalance, ptsToUse)
+            )
+          )
+          .returning()
+
+        if (!deductedRows.length && ptsToUse > 0) throw new ConflictException("Số dư điểm đã thay đổi. Vui lòng kiểm tra lại.")
+        if (deductedRows.length > 0 && ptsToUse > 0) {
+          pointsUsed = ptsToUse
+          pointsDiscount = pointsUsed * 1000
 
           // Record points transaction
           await tx.insert(stayeaClubPointsTransactionsTable).values({
@@ -198,12 +363,15 @@ export class StayeaBookingService {
         }
       }
 
-      const totalDiscount = voucherDiscount + pointsDiscount
+      const totalDiscount = Math.min(verifiedTotal, Math.round(voucherDiscount + pointsDiscount + referralDiscount))
       const finalAmount = Math.max(0, verifiedTotal - totalDiscount)
       const pointsEarned = Math.floor(finalAmount / 50_000)
+      const referralCommissionPoints =
+        referralOwnerUserId && finalAmount > 0
+          ? Math.max(10, Math.floor((finalAmount * 0.05) / 1000))
+          : 0
 
-      const bookingId = `bk-${crypto.randomUUID()}`
-      const randomSuffix = Math.floor(1000 + Math.random() * 9000)
+      const randomSuffix = crypto.randomUUID().replaceAll("-", "").slice(0, 16).toUpperCase()
       const bookingCode = `STA-${dayjs().format("YYYYMM")}-${randomSuffix}`
 
       const [newBooking] = await tx
@@ -218,8 +386,8 @@ export class StayeaBookingService {
           startDate: dto.startDate,
           endDate: dto.endDate,
           guestCount: dto.guestCount ?? 1,
-          status: "pending", // State Machine: Unpaid reservations are 'pending', confirmed only after payment
-          paymentStatus: "unpaid",
+          status: finalAmount === 0 ? "confirmed" : "pending",
+          paymentStatus: finalAmount === 0 ? "paid" : "unpaid",
           paymentMethod: dto.paymentMethod ?? "credit_card",
           totalAmount: verifiedTotal.toString(),
           discountAmount: totalDiscount.toString(),
@@ -230,8 +398,17 @@ export class StayeaBookingService {
           pointsEarned,
           details: {
             ...(dto.details ?? {}),
+            ...(supplyKind === "transport" ? { serviceId: String(supplyId) } : {}),
+            ...(validatedReferralCode
+              ? {
+                referralCode: validatedReferralCode,
+                referralOwnerUserId,
+                referralCommissionPoints,
+              }
+              : {}),
             metadata: {
               ...((dto.details as any)?.metadata ?? {}),
+              requestFingerprint: fingerprint,
               expiresAt: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
             },
           },
@@ -256,7 +433,7 @@ export class StayeaBookingService {
         let targetPartnerId: string | null = null
 
         // 1. Prioritize real owner from partnerServicesTable
-        const serviceLookupId = dto.details?.stayId || dto.details?.experienceId
+        const serviceLookupId = supply?.service?.id || dto.details?.experienceId
         if (serviceLookupId) {
           const [service] = await tx
             .select()
@@ -280,13 +457,13 @@ export class StayeaBookingService {
         }
 
         // 3. Fallback only if item is platform direct listing without a specific partner
-        if (!matchedPartner) {
+        if (!matchedPartner && !supply && dto.bookingType !== "transport") {
           const partnerBusinessType =
             dto.bookingType === "stay"
               ? "homestay"
               : dto.bookingType === "experience" || dto.bookingType === "combo"
-              ? "tour"
-              : "transport"
+                ? "tour"
+                : "transport"
 
           const [fallback] = await tx
             .select()
@@ -306,13 +483,10 @@ export class StayeaBookingService {
 
         if (matchedPartner) {
           const targetPartnerId = matchedPartner.id
-          const commissionRate = matchedPartner.commissionRate
-            ? Number.parseFloat(matchedPartner.commissionRate) / 100
-            : 0.1
-          const commissionAmount = Math.round(finalAmount * commissionRate)
+          const commissionAmount = partnerCommission(matchedPartner, supplyKind === "transport" && /ngày|day/i.test(supply?.service?.unit ?? ""), Math.max(1, (endMs - startMs) / 86400000), finalAmount)
           const partnerPayoutAmount = Math.max(0, finalAmount - commissionAmount)
 
-          const rawPhone = dto.details?.contactInfo?.phone || "0912345678"
+          const rawPhone = dto.details?.contactInfo?.phone || ""
           const cleanPhone = rawPhone.replace(/[\s.-]/g, "")
           const customerName = dto.details?.contactInfo?.fullName || "Khách hàng STAYEA"
           const customerEmail = dto.details?.contactInfo?.email || null
@@ -322,7 +496,7 @@ export class StayeaBookingService {
             orderCode: `ORD-${bookingCode}`,
             partnerId: targetPartnerId,
             serviceId:
-              dto.details?.stayId ||
+              supply?.service?.id || dto.details?.stayId ||
               dto.details?.experienceId ||
               dto.details?.packageId ||
               `srv-${crypto.randomUUID().slice(0, 8)}`,
@@ -334,17 +508,18 @@ export class StayeaBookingService {
             serviceType: dto.bookingType,
             startDate: dto.startDate,
             endDate: dto.endDate,
-            quantity: dto.guestCount ?? 1,
+            quantity: supply ? 1 : dto.guestCount ?? 1,
             unitPrice: verifiedTotal.toString(),
             totalAmount: finalAmount.toString(),
             commissionAmount: commissionAmount.toString(),
-            partnerPayoutAmount: partnerPayoutAmount.toString(),
-            status: "pending_admin",
+            partnerPayoutAmount: dto.paymentMethod === "checkin" ? "0" : partnerPayoutAmount.toString(),
+            status: (dto.paymentMethod === "checkin" || finalAmount === 0) && supply?.service ? "sent_to_partner" : "pending_admin",
             source: "direct_customer",
             customerNote: dto.details?.contactInfo?.note || "",
             adminNotes: `Đơn đặt dịch vụ trực tuyến từ website (Mã booking: ${bookingCode})`,
           })
 
+          afterCommit.push(() => {
           // Realtime notification and event emission
           if (this.eventEmitter) {
             this.eventEmitter.emit("stayea.partner.order.created", {
@@ -380,12 +555,15 @@ export class StayeaBookingService {
               }
             ).catch((err) => this.logger.warn(`Failed to send partner notification: ${err.message}`))
           }
+          })
         }
       } catch (orderErr) {
+        if (supply?.service) throw orderErr
         // Log but do not block booking if partner order dispatch hits non-critical warning
         console.warn("[StayeaBooking] Partner order dispatch warning:", orderErr)
       }
 
+      afterCommit.push(() => {
       if (this.eventEmitter) {
         this.eventEmitter.emit("stayea.booking.created", {
           id: newBooking?.id || bookingId,
@@ -401,8 +579,13 @@ export class StayeaBookingService {
         })
       }
 
-      return newBooking
+      })
+      return newBooking && { ...newBooking, transfer: finalAmount > 0 && dto.paymentMethod === "vietqr" ? bookingTransfer(bookingCode, finalAmount) : undefined }
     })
+    for (const publish of afterCommit) {
+      try { publish() } catch (error) { this.logger.warn(`Booking notification failed: ${error}`) }
+    }
+    return result
   }
 
   /**
@@ -470,7 +653,11 @@ export class StayeaBookingService {
     const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
     const items = await this.db
-      .select()
+      .select({
+        ...getTableColumns(stayeaBookingsTable),
+        commissionEarned: sql<string>`(select coalesce(sum(${partnerOrdersTable.commissionAmount}), 0) from ${partnerOrdersTable}
+          where ${partnerOrdersTable.bookingId} = ${stayeaBookingsTable.id} and ${partnerOrdersTable.status} = 'completed')`,
+      })
       .from(stayeaBookingsTable)
       .where(whereClause)
       .orderBy(desc(stayeaBookingsTable.createdAt))
@@ -542,7 +729,8 @@ export class StayeaBookingService {
    * Cancel an active booking
    */
   async cancelBooking(userId: string, id: string) {
-    const [booking] = await this.db
+    return this.db.transaction(async tx => {
+    const [booking] = await tx
       .select()
       .from(stayeaBookingsTable)
       .where(
@@ -551,7 +739,7 @@ export class StayeaBookingService {
           eq(stayeaBookingsTable.id, id)
         )
       )
-      .limit(1)
+      .limit(1).for("update")
 
     if (!booking) {
       throw new NotFoundException({
@@ -560,27 +748,56 @@ export class StayeaBookingService {
       })
     }
 
-    if (booking.status === "completed" || booking.status === "cancelled") {
+    if (!["pending", "confirmed"].includes(booking.status)) {
       throw new BadRequestException({
         code: ErrorCode.BAD_REQUEST,
         message: `Không thể hủy đơn đặt ở trạng thái ${booking.status}`,
       })
     }
 
-    const [updated] = await this.db
+    const [active] = await tx.select({ id: partnerOrdersTable.id }).from(partnerOrdersTable)
+      .where(and(eq(partnerOrdersTable.bookingId, booking.id), eq(partnerOrdersTable.status, "in_progress"))).limit(1)
+    if (active) throw new ConflictException("Dịch vụ đang thực hiện. Vui lòng liên hệ đối tác để kết thúc đơn.")
+    const [updated] = await tx
       .update(stayeaBookingsTable)
       .set({
         status: "cancelled",
         updatedAt: new Date(),
       })
-      .where(eq(stayeaBookingsTable.id, id))
+      .where(
+        and(
+          eq(stayeaBookingsTable.id, id),
+          ne(stayeaBookingsTable.status, "cancelled"),
+          ne(stayeaBookingsTable.status, "completed")
+        )
+      )
       .returning()
+
+    if (updated) {
+      await restoreRedemption(tx, booking)
+      // Cancel linked partner order if not yet completed
+      await tx
+        .update(partnerOrdersTable)
+        .set({
+          status: "cancelled",
+          updatedAt: new Date(),
+          adminNotes: `Khách hàng đã hủy đặt chỗ (${booking.bookingCode})`,
+        })
+        .where(
+          and(
+            eq(partnerOrdersTable.bookingId, booking.id),
+            ne(partnerOrdersTable.status, "completed")
+          )
+        )
+
+    }
 
     if (this.eventEmitter && updated) {
       this.eventEmitter.emit("stayea.booking.updated", updated)
     }
 
     return updated
+    })
   }
 
   /**
@@ -588,18 +805,22 @@ export class StayeaBookingService {
    * Automatically synchronizes status across stayeaBookingsTable and partnerOrdersTable
    */
   async updateStatus(id: string, status: "pending" | "confirmed" | "completed" | "cancelled" | "refunded") {
-    const [updated] = await this.db
+    return this.db.transaction(async tx => {
+      const [current] = await tx.select().from(stayeaBookingsTable).where(or(eq(stayeaBookingsTable.id, id), eq(stayeaBookingsTable.bookingCode, id))).limit(1).for("update")
+      if (!current) throw new NotFoundException("Không tìm thấy đơn.")
+      if (status === current.status) return current
+      const transitions: Record<string, string[]> = { pending: ["confirmed", "cancelled"], confirmed: ["completed", "cancelled", "refunded"], completed: ["refunded"], cancelled: ["refunded"] }
+      if (!transitions[current.status]?.includes(status)) throw new ConflictException("Không thể chuyển trạng thái đơn.")
+      if (status === "confirmed" && current.paymentStatus !== "paid" && current.paymentMethod !== "checkin") throw new ConflictException("Đơn chưa thanh toán.")
+      const [inService] = await tx.select({ id: partnerOrdersTable.id }).from(partnerOrdersTable).where(and(eq(partnerOrdersTable.bookingId, current.id), eq(partnerOrdersTable.status, "in_progress"))).limit(1)
+      if (inService) throw new ConflictException("Cần kết thúc bàn giao tại đối tác.")
+    const [updated] = await tx
       .update(stayeaBookingsTable)
       .set({
         status,
         updatedAt: new Date(),
       })
-      .where(
-        or(
-          eq(stayeaBookingsTable.id, id),
-          eq(stayeaBookingsTable.bookingCode, id)
-        )
-      )
+      .where(eq(stayeaBookingsTable.id, current.id))
       .returning()
 
     if (!updated) {
@@ -610,7 +831,7 @@ export class StayeaBookingService {
     }
 
     // Automatically synchronize status with partner orders table
-    try {
+    {
       let partnerStatus: "pending_admin" | "admin_approved" | "sent_to_partner" | "partner_accepted" | "completed" | "cancelled" | null = null
       if (status === "confirmed") {
         partnerStatus = "sent_to_partner"
@@ -625,18 +846,18 @@ export class StayeaBookingService {
         // DO NOT downgrade orders that are already partner_accepted, in_progress, or completed!
         const whereClause = partnerStatus === "sent_to_partner"
           ? and(
-              or(
-                eq(partnerOrdersTable.bookingId, updated.id),
-                eq(partnerOrdersTable.orderCode, `ORD-${updated.bookingCode}`)
-              ),
-              inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])
-            )
-          : or(
+            or(
               eq(partnerOrdersTable.bookingId, updated.id),
               eq(partnerOrdersTable.orderCode, `ORD-${updated.bookingCode}`)
-            )
+            ),
+            inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved", "sent_to_partner"])
+          )
+          : or(
+            eq(partnerOrdersTable.bookingId, updated.id),
+            eq(partnerOrdersTable.orderCode, `ORD-${updated.bookingCode}`)
+          )
 
-        await this.db
+        await tx
           .update(partnerOrdersTable)
           .set({
             status: partnerStatus,
@@ -645,10 +866,8 @@ export class StayeaBookingService {
           })
           .where(whereClause)
       }
-    } catch (syncErr) {
-      this.logger.warn(`Failed to synchronize partner order for booking ${updated.id}: ${syncErr}`)
     }
-
+    if ((status === "cancelled" || status === "refunded") && !["cancelled", "refunded"].includes(current.status)) await restoreRedemption(tx, current)
     if (this.eventEmitter && updated) {
       this.eventEmitter.emit("stayea.booking.updated", updated)
       this.eventEmitter.emit("stayea.partner.order.updated", {
@@ -659,6 +878,7 @@ export class StayeaBookingService {
     }
 
     return updated
+    })
   }
 
   /**
@@ -669,12 +889,8 @@ export class StayeaBookingService {
   async releaseExpiredBookings(): Promise<{ releasedCount: number }> {
     const nowIso = new Date().toISOString()
 
-    const expiredBookings = await this.db
-      .select({
-        id: stayeaBookingsTable.id,
-        bookingCode: stayeaBookingsTable.bookingCode,
-      })
-      .from(stayeaBookingsTable)
+    return this.db.transaction(async tx => {
+    const expiredBookings = await tx.update(stayeaBookingsTable).set({ status: "cancelled", updatedAt: new Date() })
       .where(
         and(
           eq(stayeaBookingsTable.status, "pending"),
@@ -684,25 +900,35 @@ export class StayeaBookingService {
         )
       )
 
+      .returning()
+
     if (expiredBookings.length === 0) {
       return { releasedCount: 0 }
     }
 
+    for (const booking of expiredBookings) await restoreRedemption(tx, booking)
     const ids = expiredBookings.map((b) => b.id)
 
-    await this.db
-      .update(stayeaBookingsTable)
+    await tx
+      .update(partnerOrdersTable)
       .set({
         status: "cancelled",
         updatedAt: new Date(),
+        adminNotes: "Đơn đặt hết hạn thanh toán sau 15 phút",
       })
-      .where(inArray(stayeaBookingsTable.id, ids))
+      .where(
+        and(
+          inArray(partnerOrdersTable.bookingId, ids),
+          inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved", "sent_to_partner"])
+        )
+      )
 
     this.logger.log(
       `Released ${ids.length} expired reservations: ${expiredBookings.map((b) => b.bookingCode).join(", ")}`
     )
 
     return { releasedCount: ids.length }
+    })
   }
 
   /**
@@ -760,7 +986,7 @@ export class StayeaBookingService {
 
     for (const b of bookings) {
       const bDate = dayjs(b.createdAt).format("YYYY-MM-DD")
-      const amt = Number(b.finalAmount) || 0
+      const amt = b.status === "cancelled" || b.status === "refunded" ? 0 : Number(b.finalAmount) || 0
       const isPaid = b.paymentStatus === "paid"
 
       grandTotal += amt
@@ -799,7 +1025,9 @@ export class StayeaBookingService {
       paidFormatted: fmtVnd(p.paidRevenue),
     }))
 
-    const platformCommission = Math.round(grandTotal * 0.12)
+    const [earned] = await this.db.select({ amount: sql<string>`coalesce(sum(${partnerOrdersTable.commissionAmount}), 0)` })
+      .from(partnerOrdersTable).where(and(eq(partnerOrdersTable.status, "completed"), gte(partnerOrdersTable.updatedAt, startDate.toDate())))
+    const platformCommission = Number(earned?.amount ?? 0)
 
     return {
       windowDays,
@@ -826,6 +1054,138 @@ export class StayeaBookingService {
         count,
         percent: bookings.length > 0 ? Math.round((count / bookings.length) * 100) : 0,
       })),
+    }
+  }
+
+  /**
+   * Return curated Phú Quốc transport zones, vehicle classes, and fixed route rate table
+   */
+  getTransportRoutes() {
+    const zonesById = new Map(PHU_QUOC_ZONES.map((z) => [z.id, z]))
+    return {
+      zones: PHU_QUOC_ZONES,
+      vehicles: Object.entries(VEHICLE_CLASS_CONFIG).map(([id, cfg]) => ({
+        id,
+        ...cfg,
+      })),
+      popularRoutes: POPULAR_PHU_QUOC_ROUTES.map((r) => ({
+        pickupZone: zonesById.get(r.a),
+        dropoffZone: zonesById.get(r.b),
+        distanceKm: r.distanceKm,
+        durationMin: r.durationMin,
+        fares: r.fares,
+      })),
+      addonPrices: STAYEA_AIRPORT_TRANSFER_ADDON_PRICES,
+    }
+  }
+
+  /**
+   * Authoritative server-side route fare calculator
+   */
+  async quoteSupply(id: string, kind: "stay" | "transport", start: string, end: string, guests: number) {
+    if (!id || !["stay", "transport"].includes(kind) || !Number.isSafeInteger(guests) || guests < 1) throw new BadRequestException("Thông tin dịch vụ không hợp lệ.")
+    return this.db.transaction(async tx => {
+      const { amount } = await checkSupply(tx, id, kind, start, end, guests)
+      return { amount }
+    })
+  }
+
+  quoteTransport(dto: TransportQuoteDto) {
+    return calculateTransportQuote({
+      pickupZone: dto.pickupZone,
+      dropoffZone: dto.dropoffZone,
+      vehicleType: dto.vehicleType,
+      tripType: dto.tripType,
+      pickupTime: dto.pickupTime,
+    })
+  }
+
+  /**
+   * Public E-Ticket & booking status lookup requiring BOTH booking code and matching contact phone/email
+   */
+  async lookupPublicBooking(bookingCode: string, contact: string) {
+    const cleanCode = (bookingCode || "").trim().toUpperCase()
+    const rawContact = (contact || "").trim()
+    if (!cleanCode || !rawContact) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: "Vui lòng nhập đầy đủ mã đặt chỗ và số điện thoại hoặc email liên hệ",
+      })
+    }
+
+    const [booking] = await this.db
+      .select()
+      .from(stayeaBookingsTable)
+      .where(eq(stayeaBookingsTable.bookingCode, cleanCode))
+      .limit(1)
+
+    if (!booking) {
+      throw new NotFoundException({
+        code: ErrorCode.RESOURCE_NOT_FOUND,
+        message: "Không tìm thấy đơn đặt chỗ khớp với mã đơn và thông tin liên hệ",
+      })
+    }
+
+    const contactInfo = (booking.details as any)?.contactInfo || {}
+    const storedEmail = String(contactInfo.email || "").trim().toLowerCase()
+    const storedPhoneDigits = String(contactInfo.phone || "").replace(/\D/g, "")
+    const inputLower = rawContact.toLowerCase()
+    const inputDigits = rawContact.replace(/\D/g, "")
+
+    const emailMatches = Boolean(storedEmail && inputLower.includes("@") && storedEmail === inputLower)
+    const phoneMatches = Boolean(
+      storedPhoneDigits.length >= 6 &&
+      inputDigits.length >= 6 &&
+      (storedPhoneDigits === inputDigits ||
+        (inputDigits.length >= 4 && storedPhoneDigits.endsWith(inputDigits)))
+    )
+
+    if (!emailMatches && !phoneMatches) {
+      throw new NotFoundException({
+        code: ErrorCode.RESOURCE_NOT_FOUND,
+        message: "Không tìm thấy đơn đặt chỗ khớp với mã đơn và thông tin liên hệ",
+      })
+    }
+
+    const [partnerOrder] = await this.db
+      .select({
+        orderCode: partnerOrdersTable.orderCode,
+        status: partnerOrdersTable.status,
+      })
+      .from(partnerOrdersTable)
+      .where(eq(partnerOrdersTable.bookingId, booking.id))
+      .limit(1)
+
+    const maskedPhone = storedPhoneDigits.length >= 4 ? `***${storedPhoneDigits.slice(-4)}` : ""
+
+    return {
+      id: booking.id,
+      bookingCode: booking.bookingCode,
+      bookingType: booking.bookingType,
+      title: booking.title,
+      destination: booking.destination,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      guestCount: booking.guestCount,
+      status: booking.status,
+      paymentStatus: booking.paymentStatus,
+      paymentMethod: booking.paymentMethod,
+      totalAmount: Number(booking.totalAmount),
+      discountAmount: Number(booking.discountAmount || 0),
+      finalAmount: Number(booking.finalAmount),
+      currency: booking.currency,
+      customerName: contactInfo.fullName || "Quý khách STAYEA",
+      maskedPhone,
+      partnerOrderCode: partnerOrder?.orderCode || null,
+      partnerOrderStatus: partnerOrder?.status || null,
+      driverInfo: (booking.details as any)?.driverInfo || null,
+      detailsSummary: {
+        roomType: (booking.details as any)?.roomType || null,
+        ratePlan: (booking.details as any)?.ratePlan || null,
+        airportTransferAddon: (booking.details as any)?.airportTransferAddon || null,
+        transportQuote: (booking.details as any)?.transportQuote || null,
+      },
+      createdAt: booking.createdAt,
     }
   }
 }

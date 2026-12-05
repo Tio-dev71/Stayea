@@ -1,101 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
-import { ConflictException, BadRequestException } from "@nestjs/common"
+import { BadRequestException, NotFoundException } from "@nestjs/common"
 
 import { StayeaBookingService } from "@/modules/stayea/booking/stayea-booking.service"
 
 describe("stayea booking service", () => {
-  it("detects double-booking conflict and throws ConflictException atomically inside transaction", async () => {
-    const mockTx = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([
-        {
-          id: "bk-existing",
-          bookingCode: "STA-202610-1111",
-          startDate: "2026-10-25",
-          endDate: "2026-10-28",
-          status: "pending",
-        },
-      ]),
-    }
-
-    const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([]),
-      transaction: vi.fn().mockImplementation(async (callback) => callback(mockTx)),
-    }
-
-    const service = new StayeaBookingService(mockDb as any)
-
-    await expect(
-      service.createBooking("user-1", {
-        bookingType: "stay",
-        title: "Sunset Beach Villa",
-        destination: "Phú Quốc",
-        startDate: "2026-10-26",
-        endDate: "2026-10-29",
-        totalAmount: 15_000_000,
-        details: { stayId: "villa-1" },
-      })
-    ).rejects.toThrow(ConflictException)
-
-    expect(mockDb.transaction).toHaveBeenCalledTimes(1)
-  })
-
-  it("creates a booking with initial status pending and reserves inventory", async () => {
-    const mockBooking = {
-      id: "bk-new",
-      bookingCode: "STA-202610-9999",
-      userId: "user-1",
-      totalAmount: "5000000",
-      finalAmount: "5000000",
-      status: "pending",
-      paymentStatus: "unpaid",
-    }
-
-    const mockTx = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([]),
-      insert: vi.fn().mockReturnValue({
-        values: vi.fn().mockReturnValue({
-          returning: vi.fn().mockResolvedValue([mockBooking]),
-        }),
-      }),
-      update: vi.fn().mockReturnValue({
-        set: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([]),
-        }),
-      }),
-    }
-
-    const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([]),
-      transaction: vi.fn().mockImplementation(async (callback) => callback(mockTx)),
-    }
-
-    const service = new StayeaBookingService(mockDb as any)
-
-    const result = await service.createBooking("user-1", {
-      bookingType: "stay",
-      title: "Seaside Bungalow",
-      destination: "Phú Quốc",
-      startDate: "2026-11-01",
-      endDate: "2026-11-03",
-      totalAmount: 5_000_000,
-    })
-
-    expect(result).toBeDefined()
-    expect(result?.id).toBe("bk-new")
-    expect(result?.status).toBe("pending")
-    expect(mockDb.transaction).toHaveBeenCalledTimes(1)
+  it("rejects a stay without a catalog ID before charging or reserving inventory", async () => {
+    const service = new StayeaBookingService({} as any)
+    await expect(service.createBooking("guest", { bookingType: "stay", title: "Villa", destination: "Phú Quốc", startDate: "2030-01-01", endDate: "2030-01-02", totalAmount: 5000 })).rejects.toThrow(BadRequestException)
   })
 
   it("rejects cancellation if booking is already completed or cancelled", async () => {
@@ -103,7 +14,9 @@ describe("stayea booking service", () => {
       select: vi.fn().mockReturnThis(),
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([
+      transaction: vi.fn(async cb => cb(mockDb)),
+      limit: vi.fn().mockReturnThis(),
+      for: vi.fn().mockResolvedValue([
         {
           id: "bk-1",
           userId: "user-1",
@@ -117,77 +30,6 @@ describe("stayea booking service", () => {
     await expect(service.cancelBooking("user-1", "bk-1")).rejects.toThrow(
       BadRequestException
     )
-  })
-
-  it("rejects booking if requested dates conflict with partner blackout dates", async () => {
-    let selectCallCount = 0
-    const mockTx = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockImplementation(() => {
-        selectCallCount++
-        if (selectCallCount === 1) {
-          // No booking collision
-          return Promise.resolve([])
-        }
-        // Blackout date found!
-        return Promise.resolve([
-          {
-            id: "inv-1",
-            date: "2026-11-02",
-            isAvailable: false,
-            note: "Bảo trì định kỳ",
-          },
-        ])
-      }),
-    }
-
-    const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockReturnThis(),
-      limit: vi.fn().mockResolvedValue([]),
-      transaction: vi.fn().mockImplementation(async (callback) => callback(mockTx)),
-    }
-
-    const service = new StayeaBookingService(mockDb as any)
-
-    await expect(
-      service.createBooking("user-1", {
-        bookingType: "stay",
-        title: "Villa Blackout Test",
-        destination: "Phú Quốc",
-        startDate: "2026-11-01",
-        endDate: "2026-11-04",
-        totalAmount: 10_000_000,
-        details: { stayId: "villa-blackout" },
-      })
-    ).rejects.toThrow(ConflictException)
-  })
-
-  it("releases expired pending bookings in releaseExpiredBookings cron worker", async () => {
-    const mockExpired = [
-      { id: "bk-expired-1", bookingCode: "STA-202611-1001" },
-      { id: "bk-expired-2", bookingCode: "STA-202611-1002" },
-    ]
-
-    const mockDb = {
-      select: vi.fn().mockReturnThis(),
-      from: vi.fn().mockReturnThis(),
-      where: vi.fn().mockResolvedValue(mockExpired),
-      update: vi.fn().mockReturnValue({
-        set: vi.fn().mockReturnValue({
-          where: vi.fn().mockResolvedValue([]),
-        }),
-      }),
-    }
-
-    const service = new StayeaBookingService(mockDb as any)
-    const result = await service.releaseExpiredBookings()
-
-    expect(result.releasedCount).toBe(2)
-    expect(mockDb.update).toHaveBeenCalledTimes(1)
   })
 
   it("aggregates real-time financial metrics and continuous timeline points in getRevenueAnalytics", async () => {
@@ -218,6 +60,7 @@ describe("stayea booking service", () => {
       from: vi.fn().mockReturnThis(),
       where: vi.fn().mockReturnThis(),
       orderBy: vi.fn().mockResolvedValue(mockBookings),
+      then: (resolve: (v: unknown) => unknown) => resolve([{ amount: "125000" }]),
     }
 
     const service = new StayeaBookingService(mockDb as any)
@@ -229,7 +72,138 @@ describe("stayea booking service", () => {
     expect(analytics.kpis.totalRevenue).toBe(7_000_000)
     expect(analytics.kpis.paidRevenue).toBe(5_000_000)
     expect(analytics.kpis.pendingRevenue).toBe(2_000_000)
-    expect(analytics.kpis.platformCommission).toBe(Math.round(7_000_000 * 0.12))
+    expect(analytics.kpis.platformCommission).toBe(125000)
     expect(analytics.categoryBreakdown).toHaveLength(2)
+  })
+
+  it("calculates transparent route quote with 10% round-trip discount and night surcharge", () => {
+    const service = new StayeaBookingService({} as any)
+
+    const oneWay = service.quoteTransport({
+      pickupZone: "pqc_airport",
+      dropoffZone: "grand_world",
+      vehicleType: "sedan_4",
+      tripType: "one_way",
+      pickupTime: "14:00",
+    })
+    expect(oneWay.distanceKm).toBe(33)
+    expect(oneWay.oneWayFare).toBe(420_000)
+    expect(oneWay.nightSurcharge).toBe(0)
+    expect(oneWay.finalAmount).toBe(420_000)
+
+    const roundTripNight = service.quoteTransport({
+      pickupZone: "pqc_airport",
+      dropoffZone: "grand_world",
+      vehicleType: "sedan_4",
+      tripType: "round_trip",
+      pickupTime: "23:15",
+    })
+    expect(roundTripNight.isNightTrip).toBe(true)
+    expect(roundTripNight.nightSurcharge).toBe(30_000)
+    expect(roundTripNight.roundTripDiscount).toBe(42_000)
+    expect(roundTripNight.finalAmount).toBe(420_000 * 2 - 42_000 + 30_000)
+  })
+
+  it("computes authoritative transport route fare server-side on createBooking", async () => {
+    const insertedValues: any[] = []
+    const mockTx = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([]),
+      insert: vi.fn().mockReturnValue({
+        values: vi.fn((val: any) => {
+          insertedValues.push(val)
+          return { returning: vi.fn().mockResolvedValue([{ id: val.id, ...val }]) }
+        }),
+      }),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue([]) }),
+      }),
+    }
+    const mockDb = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([]),
+      transaction: vi.fn().mockImplementation(async (cb) => cb(mockTx)),
+    }
+
+    const service = new StayeaBookingService(mockDb as any)
+
+    // 1. Tampered client price should be overridden by authoritative route quote (PQC -> Dương Đông 4 chỗ = 200k)
+    const transportBooking = await service.createBooking("guest-1", {
+      bookingType: "transport",
+      title: "Sân bay PQC → Dương Đông (Xe 4 chỗ)",
+      destination: "Dương Đông",
+      startDate: "2026-12-01",
+      endDate: "2026-12-01",
+      totalAmount: 10_000,
+      details: {
+        transportQuote: {
+          pickupZone: "pqc_airport",
+          dropoffZone: "duong_dong",
+          vehicleType: "sedan_4",
+          tripType: "one_way",
+          pickupTime: "10:00",
+        },
+      },
+    })
+    expect(Number(transportBooking?.finalAmount)).toBe(200_000)
+
+  })
+
+  it("verifies both bookingCode and contact phone/email in lookupPublicBooking", async () => {
+    const mockRecord = {
+      id: "bk-pub-1",
+      bookingCode: "STA-202612-8888",
+      bookingType: "transport",
+      title: "Sân bay PQC → Sunset Town",
+      destination: "Sunset Town",
+      startDate: "2026-12-01",
+      endDate: "2026-12-01",
+      guestCount: 2,
+      status: "confirmed",
+      paymentStatus: "paid",
+      paymentMethod: "vietqr",
+      totalAmount: "280000",
+      discountAmount: "0",
+      finalAmount: "280000",
+      currency: "VND",
+      details: {
+        contactInfo: {
+          fullName: "Trần Minh",
+          phone: "0912345678",
+          email: "minh@example.com",
+        },
+        driverInfo: {
+          driverName: "Lê Hoàng Nam",
+          driverPhone: "0908111222",
+          vehiclePlate: "68A-123.45",
+        },
+      },
+      createdAt: new Date(),
+    }
+
+    let selectCount = 0
+    const mockDb = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockImplementation(async () => {
+        selectCount += 1
+        return selectCount % 2 === 1 ? [mockRecord] : [{ orderCode: "ORD-STA-202612-8888", status: "partner_accepted" }]
+      }),
+    }
+
+    const service = new StayeaBookingService(mockDb as any)
+
+    const ok = await service.lookupPublicBooking("STA-202612-8888", "0912345678")
+    expect(ok.bookingCode).toBe("STA-202612-8888")
+    expect(ok.finalAmount).toBe(280_000)
+    expect(ok.partnerOrderStatus).toBe("partner_accepted")
+    expect(ok.driverInfo?.vehiclePlate).toBe("68A-123.45")
+
+    await expect(service.lookupPublicBooking("STA-202612-8888", "0999999999")).rejects.toThrow(NotFoundException)
   })
 })

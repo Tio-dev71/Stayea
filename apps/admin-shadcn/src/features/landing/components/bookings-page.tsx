@@ -22,6 +22,7 @@ import { BookingCard } from "./booking-card"
 import { BookingsSupportBanner } from "./bookings-support-banner"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import type { ServiceBookingItem } from "@/features/landing/data/stayea-mock-data"
+import QRCode from "qrcode"
 
 interface BookingsPageProps {
   readonly onNavigate?: (route: string) => void
@@ -96,6 +97,31 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
     React.useState<ServiceBookingItem | null>(null)
   const [voucherModalItem, setVoucherModalItem] =
     React.useState<ServiceBookingItem | null>(null)
+  const [voucherQrDataUrl, setVoucherQrDataUrl] = React.useState<string>("")
+
+  React.useEffect(() => {
+    if (!voucherModalItem?.code) {
+      setVoucherQrDataUrl("")
+      return
+    }
+    let cancelled = false
+    const qrPayload = JSON.stringify({
+      provider: "STAYEA",
+      code: voucherModalItem.code,
+      id: voucherModalItem.id,
+      title: voucherModalItem.title,
+    })
+    QRCode.toDataURL(qrPayload, { width: 192, margin: 1, color: { dark: "#0A2239", light: "#FFFFFF" } })
+      .then((url) => {
+        if (!cancelled) setVoucherQrDataUrl(url)
+      })
+      .catch(() => {
+        if (!cancelled) setVoucherQrDataUrl("")
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [voucherModalItem])
   const [ratingModalItem, setRatingModalItem] =
     React.useState<ServiceBookingItem | null>(null)
   const [ratingScore, setRatingScore] = React.useState<number>(5)
@@ -161,10 +187,24 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
     }
   }
 
-  function handleSendReview(e: React.FormEvent) {
+  async function handleSendReview(e: React.FormEvent) {
     e.preventDefault()
+    if (!ratingModalItem) return
+    const saved = await stayeaApi.createReview({
+      itemId: String(ratingModalItem.id),
+      itemType: ratingModalItem.category || "stay",
+      bookingId: String(ratingModalItem.id),
+      serviceName: ratingModalItem.title,
+      rating: ratingScore,
+      content: ratingComment.trim() || `Trải nghiệm ${ratingScore} sao tại ${ratingModalItem.title}`,
+    })
     setRatingModalItem(null)
-    showToast("Cảm ơn bạn đã gửi đánh giá trải nghiệm 5 sao cho STAYEA!")
+    if (saved) {
+      setRatingComment("")
+      showToast(`Cảm ơn bạn đã gửi đánh giá ${ratingScore} sao cho STAYEA!`)
+    } else {
+      showToast("Không thể gửi đánh giá lúc này. Vui lòng đăng nhập lại và thử lại.")
+    }
   }
 
   return (
@@ -200,7 +240,8 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
                 onNavigate?.(tabId)
               }
             }}
-            onLogout={() => {
+            onLogout={async () => {
+              await stayeaApi.logout()
               showToast("Đã đăng xuất thành công!")
               setTimeout(() => onNavigate?.("login"), 600)
             }}
@@ -244,14 +285,16 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
             {/* 3. Booking Cards List */}
             <div className="space-y-4 pt-1">
               {filteredBookings.length > 0 ? (
-                filteredBookings.map((booking: ServiceBookingItem) => (
-                  <BookingCard
-                    key={booking.id}
-                    item={booking}
-                    onActionClick={handleActionClick}
-                    onViewDetails={(item) => setSelectedBookingDetail(item)}
-                  />
-                ))
+                filteredBookings
+                  .slice((currentPage - 1) * 5, currentPage * 5)
+                  .map((booking: ServiceBookingItem) => (
+                    <BookingCard
+                      key={booking.id}
+                      item={booking}
+                      onActionClick={handleActionClick}
+                      onViewDetails={(item) => setSelectedBookingDetail(item)}
+                    />
+                  ))
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center space-y-3">
                   <p className="text-sm font-semibold text-slate-700">
@@ -265,44 +308,49 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
             </div>
 
             {/* 4. Centered Pagination Row (only if > 5 items) */}
-            {filteredBookings.length > 5 && (
-              <div className="flex items-center justify-center gap-2 pt-4">
-                {/* Previous Page */}
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  disabled={currentPage === 1}
-                  aria-label="Trang trước"
-                  className="w-8 h-8 rounded-full border border-slate-200 hover:border-slate-300 bg-white flex items-center justify-center text-slate-600 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                </button>
+            {filteredBookings.length > 5 && (() => {
+              const totalPages = Math.max(1, Math.ceil(filteredBookings.length / 5))
+              return (
+                <div className="flex items-center justify-center gap-2 pt-4">
+                  {/* Previous Page */}
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage === 1}
+                    aria-label="Trang trước"
+                    className="w-8 h-8 rounded-full border border-slate-200 hover:border-slate-300 bg-white flex items-center justify-center text-slate-600 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                  </button>
 
-                {/* Page 1 */}
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage(1)}
-                  className={`w-8 h-8 rounded-full text-xs font-semibold flex items-center justify-center transition-all ${
-                    currentPage === 1
-                      ? "bg-[#0A2239] text-white shadow-xs"
-                      : "bg-white border border-slate-200 text-slate-700 hover:border-slate-300"
-                  }`}
-                >
-                  1
-                </button>
+                  {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+                    <button
+                      key={pageNum}
+                      type="button"
+                      onClick={() => setCurrentPage(pageNum)}
+                      className={`w-8 h-8 rounded-full text-xs font-semibold flex items-center justify-center transition-all ${
+                        currentPage === pageNum
+                          ? "bg-[#0A2239] text-white shadow-xs"
+                          : "bg-white border border-slate-200 text-slate-700 hover:border-slate-300"
+                      }`}
+                    >
+                      {pageNum}
+                    </button>
+                  ))}
 
-                {/* Next Page */}
-                <button
-                  type="button"
-                  onClick={() => setCurrentPage((p) => Math.min(2, p + 1))}
-                  disabled={currentPage === 2}
-                  aria-label="Trang kế tiếp"
-                  className="w-8 h-8 rounded-full border border-slate-200 hover:border-slate-300 bg-white flex items-center justify-center text-slate-600 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+                  {/* Next Page */}
+                  <button
+                    type="button"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage >= totalPages}
+                    aria-label="Trang kế tiếp"
+                    className="w-8 h-8 rounded-full border border-slate-200 hover:border-slate-300 bg-white flex items-center justify-center text-slate-600 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                  >
+                    <ChevronRight className="w-4 h-4" />
+                  </button>
+                </div>
+              )
+            })()}
 
             {/* 5. Support Callout Banner */}
             <BookingsSupportBanner
@@ -369,7 +417,7 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => setSelectedBookingDetail(null)}
@@ -377,6 +425,30 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
               >
                 Đóng
               </button>
+              {selectedBookingDetail.status === "upcoming" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await stayeaApi.cancelBooking(String(selectedBookingDetail.id))
+                    if (res.success) {
+                      setLiveBookings((prev) =>
+                        prev.map((item) =>
+                          String(item.id) === String(selectedBookingDetail.id)
+                            ? { ...item, status: "cancelled", statusLabel: "Đã hủy" }
+                            : item
+                        )
+                      )
+                      setSelectedBookingDetail(null)
+                      showToast("Đã hủy đơn đặt dịch vụ thành công.")
+                    } else {
+                      showToast(res.error || "Không thể hủy đơn này lúc này.")
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-semibold hover:bg-rose-100"
+                >
+                  Hủy đơn đặt
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -410,9 +482,17 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
             <h3 className="font-bold text-slate-900 text-base mt-2">{voucherModalItem.title}</h3>
             <p className="text-xs text-slate-500 mt-0.5">{voucherModalItem.detailInfo}</p>
 
-            {/* QR Code Mockup */}
+            {/* E-Voucher Scannable QR Code */}
             <div className="my-5 p-5 bg-slate-50 border-2 border-dashed border-slate-200 rounded-2xl flex flex-col items-center justify-center">
-              <QrCode className="w-32 h-32 text-slate-800" />
+              {voucherQrDataUrl ? (
+                <img
+                  src={voucherQrDataUrl}
+                  alt={`E-Voucher QR ${voucherModalItem.code}`}
+                  className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-200 shadow-xs"
+                />
+              ) : (
+                <QrCode className="w-32 h-32 text-slate-800" />
+              )}
               <p className="font-mono text-xs font-bold text-slate-700 mt-2 tracking-widest">
                 {voucherModalItem.code}
               </p>

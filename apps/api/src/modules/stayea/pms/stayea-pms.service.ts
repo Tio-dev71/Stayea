@@ -1,3 +1,4 @@
+import { businessDate, calendarTime, lockSupply, occupiedUnits, physicalCapacity } from "../booking/service-availability.js"
 import { randomUUID } from "node:crypto"
 import {
   BadRequestException,
@@ -10,6 +11,7 @@ import {
 } from "@nestjs/common"
 import { EventEmitter2 } from "@nestjs/event-emitter"
 import {
+  stayeaBookingsTable,
   partnerOrdersTable,
   stayeaPmsAuditLogsTable,
   stayeaPmsFolioItemsTable,
@@ -292,16 +294,66 @@ export class StayeaPmsService {
     const checkInDate = new Date(dto.expectedCheckIn)
     const checkOutDate = new Date(dto.expectedCheckOut)
 
+    if (Number.isNaN(checkInDate.getTime()) || Number.isNaN(checkOutDate.getTime())) {
+      throw new BadRequestException("Ngày nhận phòng hoặc trả phòng không hợp lệ")
+    }
     if (checkOutDate <= checkInDate) {
       throw new BadRequestException("Ngày trả phòng phải sau ngày nhận phòng")
     }
 
-    const diffTime = Math.abs(checkOutDate.getTime() - checkInDate.getTime())
+    const diffTime = calendarTime(businessDate(checkOutDate)) - calendarTime(businessDate(checkInDate))
     const totalNights = Math.max(1, Math.ceil(diffTime / (1000 * 60 * 60 * 24)))
 
+    const reservationId = generateUid("res")
+    const reservationCode = generateCode("RES")
+    const isImmediateCheckIn = Boolean(dto.isCheckInImmediately && dto.roomId)
+    const resStatus = isImmediateCheckIn ? "checked_in" : "confirmed"
+    const actualCheckIn = isImmediateCheckIn ? new Date() : null
+
+    if (isImmediateCheckIn && (businessDate(checkInDate) > businessDate() || checkOutDate <= new Date())) throw new BadRequestException("Lịch lưu trú không phù hợp để nhận phòng ngay.")
+
+    const result = await this.db.transaction(async (tx) => {
+      let totalRoomCharges = dto.roomRate * totalNights
+      let deposit = Number(dto.depositAmount || 0)
+      let prepaid = false
+      const [type] = await tx.select().from(stayeaPmsRoomTypesTable)
+        .where(and(eq(stayeaPmsRoomTypesTable.id, dto.roomTypeId), eq(stayeaPmsRoomTypesTable.partnerId, partnerId))).limit(1)
+      if (!type) throw new NotFoundException("Hạng phòng không thuộc cơ sở.")
+      if ((dto.guestCount ?? 1) > type.maxOccupancy) throw new BadRequestException("Số khách vượt sức chứa hạng phòng.")
+      if (dto.bookingId && !type.serviceId) throw new BadRequestException("Cần liên kết hạng phòng với dịch vụ đã đặt.")
+      if (type.serviceId) {
+        await lockSupply(tx, type.serviceId)
+        const first = businessDate(checkInDate), end = businessDate(checkOutDate)
+        if (dto.bookingId) {
+          const [booking] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, dto.bookingId)).limit(1).for("update")
+          if (booking?.details?.stayId !== type.serviceId || booking.status !== "confirmed" || first !== booking.startDate || end !== booking.endDate) {
+            throw new ConflictException("Đơn sàn không khớp dịch vụ, ngày hoặc trạng thái xác nhận.")
+          }
+          totalRoomCharges = Number(booking.finalAmount)
+          prepaid = booking.paymentStatus === "paid"
+          if (prepaid) {
+            if (deposit > 0) throw new ConflictException("Đơn đã thanh toán trên sàn.")
+            deposit = totalRoomCharges
+          }
+          if (isImmediateCheckIn) {
+            const [accepted] = await tx.update(partnerOrdersTable).set({status: "in_progress"}).where(and(eq(partnerOrdersTable.bookingId, booking.id), eq(partnerOrdersTable.partnerId, partnerId), eq(partnerOrdersTable.status, "partner_accepted"))).returning()
+            if (!accepted) throw new ConflictException("Đối tác chưa tiếp nhận đơn.")
+          }
+          const [assigned] = await tx.select({ id: stayeaPmsReservationsTable.id }).from(stayeaPmsReservationsTable).where(and(eq(stayeaPmsReservationsTable.bookingId, dto.bookingId),
+            inArray(stayeaPmsReservationsTable.status, ["checked_in", "confirmed", "checked_out"]))).limit(1)
+          if (assigned) throw new ConflictException("Đơn sàn đã có lượt lưu trú.")
+        } else {
+          const capacity = await physicalCapacity(tx, type.serviceId, partnerId, first, end)
+          const booked = await occupiedUnits(tx, type.serviceId, first, end)
+          for (let day = calendarTime(first); day < Math.max(calendarTime(first) + 86400000, calendarTime(end)); day += 86400000) {
+            const date = new Date(day).toISOString().slice(0, 10)
+            if (booked(date) >= capacity(date)) throw new ConflictException(`Phòng đã được giữ hết ngày ${date}.`)
+          }
+        }
+      }
     // If a physical room is specified, verify no overlapping active reservations
     if (dto.roomId) {
-      const [targetRoom] = await this.db
+      const [targetRoom] = await tx
         .select()
         .from(stayeaPmsRoomsTable)
         .where(
@@ -310,18 +362,20 @@ export class StayeaPmsService {
             eq(stayeaPmsRoomsTable.partnerId, partnerId)
           )
         )
-        .limit(1)
+        .limit(1).for("update")
 
       if (!targetRoom) {
         throw new NotFoundException(`Không tìm thấy phòng #${dto.roomId}`)
       }
 
-      if (dto.isCheckInImmediately && targetRoom.status === "occupied") {
+      if (targetRoom.roomTypeId !== dto.roomTypeId) throw new BadRequestException("Hạng phòng không khớp với phòng được chọn.")
+      if (targetRoom.status === "maintenance") throw new ConflictException("Phòng đang bảo trì.")
+      if (dto.isCheckInImmediately && (targetRoom.status === "occupied" || targetRoom.housekeepingStatus !== "clean")) {
         throw new ConflictException(`Phòng ${targetRoom.roomNumber} đang có khách lưu trú`)
       }
 
-      // Check conflict overlap
-      const [conflictRes] = await this.db
+      // Check conflict overlap (strict inequality allows same-day checkout/checkin turnover)
+      const [conflictRes] = await tx
         .select({ id: stayeaPmsReservationsTable.id, code: stayeaPmsReservationsTable.reservationCode })
         .from(stayeaPmsReservationsTable)
         .where(
@@ -329,9 +383,7 @@ export class StayeaPmsService {
             eq(stayeaPmsReservationsTable.partnerId, partnerId),
             eq(stayeaPmsReservationsTable.roomId, dto.roomId),
             inArray(stayeaPmsReservationsTable.status, ["confirmed", "checked_in"]),
-            // (StartA <= EndB) and (EndA >= StartB)
-            lte(stayeaPmsReservationsTable.expectedCheckIn, checkOutDate),
-            gte(stayeaPmsReservationsTable.expectedCheckOut, checkInDate)
+            sql`${stayeaPmsReservationsTable.expectedCheckIn} < ${checkOutDate} AND ${stayeaPmsReservationsTable.expectedCheckOut} > ${checkInDate}`
           )
         )
         .limit(1)
@@ -343,20 +395,11 @@ export class StayeaPmsService {
       }
     }
 
-    const reservationId = generateUid("res")
-    const reservationCode = generateCode("RES")
-    const isImmediateCheckIn = Boolean(dto.isCheckInImmediately && dto.roomId)
-    const resStatus = isImmediateCheckIn ? "checked_in" : "confirmed"
-    const actualCheckIn = isImmediateCheckIn ? new Date() : null
+      if (deposit < 0 || deposit > totalRoomCharges) throw new BadRequestException("Tiền cọc vượt phạm vi tiền phòng.")
+      const remainingBalance = totalRoomCharges - deposit
+      const paymentStatus = remainingBalance === 0 ? "paid" : deposit > 0 ? "partial" : "unpaid"
+      const roomRate = totalRoomCharges / totalNights
 
-    const totalRoomCharges = dto.roomRate * totalNights
-    const deposit = Number(dto.depositAmount || 0)
-    const remainingBalance = Math.max(0, totalRoomCharges - deposit)
-    const paymentStatus =
-      deposit >= totalRoomCharges ? "paid" : deposit > 0 ? "partial" : "unpaid"
-
-    // Execute within transaction
-    const result = await this.db.transaction(async (tx) => {
       // 1. Insert reservation
       const [newRes] = await tx
         .insert(stayeaPmsReservationsTable)
@@ -378,7 +421,7 @@ export class StayeaPmsService {
           expectedCheckIn: checkInDate,
           expectedCheckOut: checkOutDate,
           actualCheckIn,
-          roomRate: dto.roomRate.toString(),
+          roomRate: roomRate.toFixed(2),
           totalNights,
           status: resStatus,
           depositAmount: deposit.toString(),
@@ -395,11 +438,11 @@ export class StayeaPmsService {
           .update(stayeaPmsRoomsTable)
           .set({ status: "occupied" })
           .where(eq(stayeaPmsRoomsTable.id, dto.roomId))
-      } else if (dto.roomId) {
+      } else if (dto.roomId && checkInDate.toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }) === new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" })) {
         await tx
           .update(stayeaPmsRoomsTable)
           .set({ status: "reserved" })
-          .where(eq(stayeaPmsRoomsTable.id, dto.roomId))
+          .where(and(eq(stayeaPmsRoomsTable.id, dto.roomId), eq(stayeaPmsRoomsTable.status, "vacant_clean")))
       }
 
       // 3. Create Folio
@@ -429,9 +472,9 @@ export class StayeaPmsService {
         partnerId,
         folioId,
         itemType: "room_charge",
-        description: `Tiền phòng (${totalNights} đêm × ${dto.roomRate.toLocaleString("vi-VN")} ₫)`,
+        description: `Tiền phòng (${totalNights} đêm × ${roomRate.toLocaleString("vi-VN")} ₫)`,
         quantity: totalNights.toString(),
-        unitPrice: dto.roomRate.toString(),
+        unitPrice: roomRate.toFixed(2),
         amount: totalRoomCharges.toString(),
         recordedBy: staffName,
       })
@@ -442,7 +485,7 @@ export class StayeaPmsService {
           id: generateUid("fp"),
           partnerId,
           folioId,
-          paymentMethod: dto.depositPaymentMethod || "cash",
+          paymentMethod: prepaid ? "stayea_prepaid" : dto.depositPaymentMethod || "cash",
           amount: deposit.toString(),
           isDeposit: true,
           note: "Tiền đặt cọc khi tạo đặt phòng",
@@ -476,7 +519,8 @@ export class StayeaPmsService {
     dto: CheckInDto,
     staffName: string
   ) {
-    const [res] = await this.db
+    const result = await this.db.transaction(async (tx) => {
+    const [res] = await tx
       .select()
       .from(stayeaPmsReservationsTable)
       .where(
@@ -485,7 +529,7 @@ export class StayeaPmsService {
           eq(stayeaPmsReservationsTable.partnerId, partnerId)
         )
       )
-      .limit(1)
+      .limit(1).for("update")
 
     if (!res) throw new NotFoundException(`Không tìm thấy lượt đặt #${reservationId}`)
 
@@ -501,7 +545,7 @@ export class StayeaPmsService {
       throw new BadRequestException("Vui lòng chọn phòng vật lý để tiến hành nhận phòng")
     }
 
-    const result = await this.db.transaction(async (tx) => {
+
       // 1. Verify target room is ready
       const [room] = await tx
         .select()
@@ -512,13 +556,28 @@ export class StayeaPmsService {
             eq(stayeaPmsRoomsTable.partnerId, partnerId)
           )
         )
-        .limit(1)
+        .limit(1).for("update")
 
       if (!room) throw new NotFoundException(`Không tìm thấy phòng`)
-      if (room.status === "occupied") {
+      if (res.roomTypeId && res.roomTypeId !== room.roomTypeId) throw new ConflictException("Phòng không thuộc hạng đã đặt.")
+      if (businessDate(res.expectedCheckIn) > businessDate()) throw new BadRequestException("Chưa đến ngày nhận phòng.")
+      if (res.bookingId) {
+        const [booking] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, res.bookingId)).limit(1).for("update")
+        if (booking?.status !== "confirmed") throw new ConflictException("Đơn sàn chưa xác nhận hoặc đã bị hủy.")
+        const [order] = await tx.update(partnerOrdersTable).set({ status: "in_progress" }).where(and(eq(partnerOrdersTable.bookingId, res.bookingId), eq(partnerOrdersTable.partnerId, partnerId), eq(partnerOrdersTable.status, "partner_accepted"))).returning()
+        if (!order) throw new ConflictException("Đối tác chưa tiếp nhận đơn.")
+      }
+      if (room.status === "occupied" || room.status === "maintenance" || room.housekeepingStatus !== "clean") {
         throw new ConflictException(`Phòng ${room.roomNumber} hiện đang có khách ở`)
       }
 
+      const now = new Date()
+      if (res.expectedCheckOut <= now) throw new BadRequestException("Lịch lưu trú đã hết hạn.")
+      const [overlap] = await tx.select({ id: stayeaPmsReservationsTable.id }).from(stayeaPmsReservationsTable)
+        .where(and(eq(stayeaPmsReservationsTable.roomId, roomId), eq(stayeaPmsReservationsTable.partnerId, partnerId),
+          sql`${stayeaPmsReservationsTable.id} <> ${res.id}`, inArray(stayeaPmsReservationsTable.status, ["checked_in", "confirmed"]),
+          sql`${stayeaPmsReservationsTable.expectedCheckIn} < ${res.expectedCheckOut} AND ${stayeaPmsReservationsTable.expectedCheckOut} > ${now}`)).limit(1)
+      if (overlap) throw new ConflictException("Phòng đã có lịch lưu trú trùng.")
       // 2. Update room to occupied
       await tx
         .update(stayeaPmsRoomsTable)
@@ -638,35 +697,35 @@ export class StayeaPmsService {
     dto: CheckOutDto,
     staffName: string
   ) {
-    const [res] = await this.db
-      .select()
-      .from(stayeaPmsReservationsTable)
-      .where(
-        and(
-          eq(stayeaPmsReservationsTable.id, reservationId),
-          eq(stayeaPmsReservationsTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
-
-    if (!res) throw new NotFoundException(`Không tìm thấy lượt đặt #${reservationId}`)
-    if (res.status !== "checked_in") {
-      throw new BadRequestException("Chỉ có thể trả phòng cho lượt lưu trú đang ở")
-    }
-
-    const [folio] = await this.db
-      .select()
-      .from(stayeaPmsFoliosTable)
-      .where(eq(stayeaPmsFoliosTable.reservationId, reservationId))
-      .limit(1)
-
-    if (!folio) throw new NotFoundException("Không tìm thấy hồ sơ thanh toán (folio)")
-
     const result = await this.db.transaction(async (tx) => {
+      const [res] = await tx
+        .select()
+        .from(stayeaPmsReservationsTable)
+        .where(
+          and(
+            eq(stayeaPmsReservationsTable.id, reservationId),
+            eq(stayeaPmsReservationsTable.partnerId, partnerId)
+          )
+        )
+        .limit(1).for("update")
+
+      if (!res) throw new NotFoundException(`Không tìm thấy lượt đặt #${reservationId}`)
+      if (res.status !== "checked_in") {
+        throw new BadRequestException("Chỉ có thể trả phòng cho lượt lưu trú đang ở")
+      }
+
+      const [folio] = await tx
+        .select()
+        .from(stayeaPmsFoliosTable)
+        .where(eq(stayeaPmsFoliosTable.reservationId, reservationId))
+        .limit(1).for("update")
+
+      if (!folio) throw new NotFoundException("Không tìm thấy hồ sơ thanh toán (folio)")
+
       let currentTotal = Number(folio.totalAmount)
       let currentPaid = Number(folio.paidAmount)
-      let lateFee = Number(dto.lateCheckoutFee || 0)
-      let discount = Number(dto.discountAmount || 0)
+      const lateFee = Math.max(0, Number(dto.lateCheckoutFee || 0))
+      const discount = Math.max(0, Number(dto.discountAmount || 0))
 
       // Add late checkout fee
       if (lateFee > 0) {
@@ -697,14 +756,15 @@ export class StayeaPmsService {
           amount: (-discount).toString(),
           recordedBy: staffName,
         })
-        currentTotal -= discount
+        currentTotal = Math.max(0, currentTotal - discount)
       }
 
       // Settle balance payment
       const remainingBeforePayment = Math.max(0, currentTotal - currentPaid)
       const payAmount =
-        dto.paymentAmount !== undefined ? dto.paymentAmount : remainingBeforePayment
+        dto.paymentAmount !== undefined ? Math.max(0, dto.paymentAmount) : remainingBeforePayment
 
+      if (payAmount !== remainingBeforePayment || currentPaid > currentTotal) throw new BadRequestException("Cần đối soát đủ số dư hóa đơn trước khi trả phòng.")
       if (payAmount > 0) {
         await tx.insert(stayeaPmsFolioPaymentsTable).values({
           id: generateUid("fp"),
@@ -749,6 +809,13 @@ export class StayeaPmsService {
         .where(eq(stayeaPmsReservationsTable.id, reservationId))
         .returning()
 
+      if (res.bookingId) {
+        const [booking] = await tx.update(stayeaBookingsTable).set({ status: "completed", paymentStatus: "paid", updatedAt: new Date() })
+          .where(and(eq(stayeaBookingsTable.id, res.bookingId), eq(stayeaBookingsTable.status, "confirmed"))).returning()
+        if (!booking) throw new ConflictException("Cần đối soát trạng thái đơn sàn trước khi trả phòng.")
+        await tx.update(partnerOrdersTable).set({ status: "completed", updatedAt: new Date() })
+          .where(and(eq(partnerOrdersTable.bookingId, res.bookingId), eq(partnerOrdersTable.partnerId, partnerId), inArray(partnerOrdersTable.status, ["partner_accepted", "in_progress"])))
+      }
       // 3. Mark room as vacant_dirty
       if (res.roomId) {
         await tx
@@ -761,7 +828,7 @@ export class StayeaPmsService {
           .where(eq(stayeaPmsRoomsTable.id, res.roomId))
       }
 
-      return { reservation: updatedRes, folioTotal: currentTotal, finalRemaining }
+      return { reservation: updatedRes, folioTotal: currentTotal, finalRemaining, roomId: res.roomId }
     })
 
     if (this.eventEmitter && result?.reservation) {
@@ -771,10 +838,10 @@ export class StayeaPmsService {
         roomId: result.reservation.roomId,
         status: "checked_out",
       })
-      if (res.roomId) {
+      if (result.roomId) {
         this.eventEmitter.emit("stayea.pms.room.updated", {
           partnerId,
-          roomId: res.roomId,
+          roomId: result.roomId,
           status: "vacant_dirty",
           housekeepingStatus: "dirty",
         })
@@ -797,7 +864,9 @@ export class StayeaPmsService {
     dto: TransferRoomDto,
     staffName: string
   ) {
-    const [res] = await this.db
+    let oldRoomId: string | null = null
+    const result = await this.db.transaction(async (tx) => {
+    const [res] = await tx
       .select()
       .from(stayeaPmsReservationsTable)
       .where(
@@ -806,14 +875,14 @@ export class StayeaPmsService {
           eq(stayeaPmsReservationsTable.partnerId, partnerId)
         )
       )
-      .limit(1)
+      .limit(1).for("update")
 
     if (!res) throw new NotFoundException(`Không tìm thấy lượt đặt #${reservationId}`)
     if (res.status !== "checked_in") {
       throw new BadRequestException("Chỉ có thể chuyển phòng cho khách đang lưu trú")
     }
 
-    const [targetRoom] = await this.db
+    const [targetRoom] = await tx
       .select()
       .from(stayeaPmsRoomsTable)
       .where(
@@ -822,16 +891,23 @@ export class StayeaPmsService {
           eq(stayeaPmsRoomsTable.partnerId, partnerId)
         )
       )
-      .limit(1)
+      .limit(1).for("update")
 
     if (!targetRoom) throw new NotFoundException("Phòng chuyển đến không tồn tại")
-    if (targetRoom.status === "occupied") {
+    if (targetRoom.status === "occupied" || targetRoom.status === "maintenance" || targetRoom.housekeepingStatus !== "clean") {
       throw new ConflictException(`Phòng ${targetRoom.roomNumber} hiện đang có khách`)
     }
 
-    const oldRoomId = res.roomId
+    oldRoomId = res.roomId
 
-    const result = await this.db.transaction(async (tx) => {
+
+      const now = new Date()
+      if (res.expectedCheckOut <= now) throw new BadRequestException("Lịch lưu trú đã hết hạn.")
+      const [overlap] = await tx.select({ id: stayeaPmsReservationsTable.id }).from(stayeaPmsReservationsTable)
+        .where(and(eq(stayeaPmsReservationsTable.roomId, dto.targetRoomId), eq(stayeaPmsReservationsTable.partnerId, partnerId),
+          sql`${stayeaPmsReservationsTable.id} <> ${res.id}`, inArray(stayeaPmsReservationsTable.status, ["checked_in", "confirmed"]),
+          sql`${stayeaPmsReservationsTable.expectedCheckIn} < ${res.expectedCheckOut} AND ${stayeaPmsReservationsTable.expectedCheckOut} > ${now}`)).limit(1)
+      if (overlap) throw new ConflictException("Phòng đã có lịch lưu trú trùng.")
       // 1. Old room becomes vacant_dirty
       if (oldRoomId) {
         await tx
@@ -964,45 +1040,26 @@ export class StayeaPmsService {
     dto: PostServiceItemDto,
     staffName: string
   ) {
-    const [folio] = await this.db
-      .select()
-      .from(stayeaPmsFoliosTable)
-      .where(
-        and(
-          eq(stayeaPmsFoliosTable.reservationId, reservationId),
-          eq(stayeaPmsFoliosTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
-
-    if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
-    if (folio.status === "closed") {
-      throw new BadRequestException("Hóa đơn đã đóng trả phòng. Không thể thêm khoản phí mới.")
-    }
-
-    const itemAmount = dto.quantity * dto.unitPrice
+    const itemAmount = Math.max(0, dto.quantity * dto.unitPrice)
 
     const result = await this.db.transaction(async (tx) => {
-      // 1. Insert folio item
-      const itemId = generateUid("fi")
-      const [item] = await tx
-        .insert(stayeaPmsFolioItemsTable)
-        .values({
-          id: itemId,
-          partnerId,
-          folioId: folio.id,
-          itemType: dto.itemType,
-          serviceItemId: dto.serviceItemId || null,
-          description: dto.description,
-          quantity: dto.quantity.toString(),
-          unitPrice: dto.unitPrice.toString(),
-          amount: itemAmount.toString(),
-          recordedBy: staffName,
-          note: dto.note || null,
-        })
-        .returning()
+      const [folio] = await tx
+        .select()
+        .from(stayeaPmsFoliosTable)
+        .where(
+          and(
+            eq(stayeaPmsFoliosTable.reservationId, reservationId),
+            eq(stayeaPmsFoliosTable.partnerId, partnerId)
+          )
+        )
+        .limit(1).for("update")
 
-      // 2. If item is tied to an inventory product, deduct stock
+      if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
+      if (folio.status === "closed" || folio.status === "void") {
+        throw new BadRequestException("Hóa đơn đã đóng trả phòng. Không thể thêm khoản phí mới.")
+      }
+
+      // 1. If item is tied to an inventory product, verify stock & deduct atomically
       if (dto.serviceItemId) {
         const [invItem] = await tx
           .select()
@@ -1013,10 +1070,15 @@ export class StayeaPmsService {
               eq(stayeaPmsServiceItemsTable.partnerId, partnerId)
             )
           )
-          .limit(1)
+          .limit(1).for("update")
 
         if (invItem && invItem.trackInventory) {
           const qtyInt = Math.ceil(dto.quantity)
+          if (invItem.currentStock < qtyInt) {
+            throw new BadRequestException(
+              `Không đủ tồn kho cho "${invItem.name}" (Còn ${invItem.currentStock}, yêu cầu ${qtyInt})`
+            )
+          }
           const prev = invItem.currentStock
           const next = prev - qtyInt
 
@@ -1041,10 +1103,29 @@ export class StayeaPmsService {
         }
       }
 
-      // 3. Recalculate Folio
+      // 2. Insert folio item
+      const itemId = generateUid("fi")
+      const [item] = await tx
+        .insert(stayeaPmsFolioItemsTable)
+        .values({
+          id: itemId,
+          partnerId,
+          folioId: folio.id,
+          itemType: dto.itemType,
+          serviceItemId: dto.serviceItemId || null,
+          description: dto.description,
+          quantity: dto.quantity.toString(),
+          unitPrice: dto.unitPrice.toString(),
+          amount: itemAmount.toString(),
+          recordedBy: staffName,
+          note: dto.note || null,
+        })
+        .returning()
+
+      // 3. Recalculate Folio from fresh row inside transaction
       const newServiceCharges = Number(folio.serviceCharges) + itemAmount
       const newTotal = Number(folio.totalAmount) + itemAmount
-      const newRemaining = Number(folio.remainingBalance) + itemAmount
+      const newRemaining = Math.max(0, newTotal - Number(folio.paidAmount))
 
       const [updatedFolio] = await tx
         .update(stayeaPmsFoliosTable)
@@ -1085,35 +1166,35 @@ export class StayeaPmsService {
     reason: string,
     staffName: string
   ) {
-    const [item] = await this.db
-      .select()
-      .from(stayeaPmsFolioItemsTable)
-      .where(
-        and(
-          eq(stayeaPmsFolioItemsTable.id, folioItemId),
-          eq(stayeaPmsFolioItemsTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
-
-    if (!item) throw new NotFoundException("Không tìm thấy dòng phí")
-    if (item.isCancelled) throw new BadRequestException("Dòng phí này đã được hủy trước đó")
-
-    const [folio] = await this.db
-      .select()
-      .from(stayeaPmsFoliosTable)
-      .where(eq(stayeaPmsFoliosTable.id, item.folioId))
-      .limit(1)
-
-    if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
-    if (folio.status === "closed") {
-      throw new BadRequestException("Hóa đơn đã đóng. Không thể hủy dòng phí.")
-    }
-
-    const cancelAmount = Number(item.amount)
-
     const result = await this.db.transaction(async (tx) => {
-      // 1. Mark item cancelled
+      const [item] = await tx
+        .select()
+        .from(stayeaPmsFolioItemsTable)
+        .where(
+          and(
+            eq(stayeaPmsFolioItemsTable.id, folioItemId),
+            eq(stayeaPmsFolioItemsTable.partnerId, partnerId)
+          )
+        )
+        .limit(1).for("update")
+
+      if (!item) throw new NotFoundException("Không tìm thấy dòng phí")
+      if (item.isCancelled) throw new BadRequestException("Dòng phí này đã được hủy trước đó")
+
+      const [folio] = await tx
+        .select()
+        .from(stayeaPmsFoliosTable)
+        .where(eq(stayeaPmsFoliosTable.id, item.folioId))
+        .limit(1).for("update")
+
+      if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
+      if (folio.status === "closed" || folio.status === "void") {
+        throw new BadRequestException("Hóa đơn đã đóng. Không thể hủy dòng phí.")
+      }
+
+      const cancelAmount = Number(item.amount)
+
+      // 1. Mark item cancelled atomically
       const [cancelledItem] = await tx
         .update(stayeaPmsFolioItemsTable)
         .set({
@@ -1122,8 +1203,17 @@ export class StayeaPmsService {
           cancelledBy: staffName,
           cancelledAt: new Date(),
         })
-        .where(eq(stayeaPmsFolioItemsTable.id, folioItemId))
+        .where(
+          and(
+            eq(stayeaPmsFolioItemsTable.id, folioItemId),
+            eq(stayeaPmsFolioItemsTable.isCancelled, false)
+          )
+        )
         .returning()
+
+      if (!cancelledItem) {
+        throw new BadRequestException("Dòng phí này đã được hủy trước đó")
+      }
 
       // 2. Restore inventory if applicable
       if (item.serviceItemId) {
@@ -1162,7 +1252,7 @@ export class StayeaPmsService {
       // 3. Recalculate Folio
       const newServiceCharges = Math.max(0, Number(folio.serviceCharges) - cancelAmount)
       const newTotal = Math.max(0, Number(folio.totalAmount) - cancelAmount)
-      const newRemaining = Math.max(0, Number(folio.remainingBalance) - cancelAmount)
+      const newRemaining = Math.max(0, newTotal - Number(folio.paidAmount))
 
       const [updatedFolio] = await tx
         .update(stayeaPmsFoliosTable)
@@ -1187,7 +1277,7 @@ export class StayeaPmsService {
         performedBy: staffName,
       })
 
-      return { cancelledItem, folio: updatedFolio }
+      return { cancelledItem, folio: updatedFolio, restoredItemId: item.serviceItemId }
     })
 
     if (this.eventEmitter && result?.folio) {
@@ -1195,10 +1285,10 @@ export class StayeaPmsService {
         partnerId,
         folioId: result.folio.id,
       })
-      if (item.serviceItemId) {
+      if (result.restoredItemId) {
         this.eventEmitter.emit("stayea.pms.stock.updated", {
           partnerId,
-          itemId: item.serviceItemId,
+          itemId: result.restoredItemId,
         })
       }
     }
@@ -1215,20 +1305,28 @@ export class StayeaPmsService {
     dto: RecordFolioPaymentDto,
     staffName: string
   ) {
-    const [folio] = await this.db
-      .select()
-      .from(stayeaPmsFoliosTable)
-      .where(
-        and(
-          eq(stayeaPmsFoliosTable.id, folioId),
-          eq(stayeaPmsFoliosTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
-
-    if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
+    if (dto.amount <= 0) {
+      throw new BadRequestException("Số tiền thanh toán phải lớn hơn 0")
+    }
 
     const result = await this.db.transaction(async (tx) => {
+      const [folio] = await tx
+        .select()
+        .from(stayeaPmsFoliosTable)
+        .where(
+          and(
+            eq(stayeaPmsFoliosTable.id, folioId),
+            eq(stayeaPmsFoliosTable.partnerId, partnerId)
+          )
+        )
+        .limit(1).for("update")
+
+      if (!folio) throw new NotFoundException("Không tìm thấy hóa đơn")
+      if (folio.status === "closed" || folio.status === "void") {
+        throw new BadRequestException("Hóa đơn đã đóng hoặc đã hủy, không thể ghi nhận thêm thanh toán")
+      }
+
+      if (dto.amount > Number(folio.remainingBalance)) throw new BadRequestException("Khoản thu vượt số dư hóa đơn.")
       const payId = generateUid("fp")
       const [payment] = await tx
         .insert(stayeaPmsFolioPaymentsTable)
@@ -1322,32 +1420,39 @@ export class StayeaPmsService {
     dto: StockAdjustmentDto,
     staffName: string
   ) {
-    const [item] = await this.db
-      .select()
-      .from(stayeaPmsServiceItemsTable)
-      .where(
-        and(
-          eq(stayeaPmsServiceItemsTable.id, dto.itemId),
-          eq(stayeaPmsServiceItemsTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
-
-    if (!item) throw new NotFoundException("Không tìm thấy mặt hàng")
-
-    const prevStock = item.currentStock
-    let nextStock: number
-
-    if (dto.transactionType === "in") {
-      nextStock = prevStock + Math.abs(dto.quantity)
-    } else if (dto.transactionType === "out_sale" || dto.transactionType === "out_loss") {
-      nextStock = prevStock - Math.abs(dto.quantity)
-    } else {
-      // adjustment: sets stock directly or offsets
-      nextStock = dto.quantity
-    }
-
     const result = await this.db.transaction(async (tx) => {
+      const [item] = await tx
+        .select()
+        .from(stayeaPmsServiceItemsTable)
+        .where(
+          and(
+            eq(stayeaPmsServiceItemsTable.id, dto.itemId),
+            eq(stayeaPmsServiceItemsTable.partnerId, partnerId)
+          )
+        )
+        .limit(1)
+
+      if (!item) throw new NotFoundException("Không tìm thấy mặt hàng")
+
+      const prevStock = item.currentStock
+      let nextStock: number
+
+      if (dto.transactionType === "in") {
+        nextStock = prevStock + Math.abs(dto.quantity)
+      } else if (dto.transactionType === "out_sale" || dto.transactionType === "out_loss") {
+        nextStock = prevStock - Math.abs(dto.quantity)
+        if (nextStock < 0) {
+          throw new BadRequestException(
+            `Không đủ tồn kho để xuất (${item.name}: hiện còn ${prevStock})`
+          )
+        }
+      } else {
+        if (dto.quantity < 0) {
+          throw new BadRequestException("Số lượng kiểm kê không thể âm")
+        }
+        nextStock = dto.quantity
+      }
+
       await tx
         .update(stayeaPmsServiceItemsTable)
         .set({ currentStock: nextStock })
@@ -1369,18 +1474,18 @@ export class StayeaPmsService {
         })
         .returning()
 
-      return { item: { ...item, currentStock: nextStock }, transaction: txRecord }
+      return { item: { ...item, currentStock: nextStock }, transaction: txRecord, nextStock }
     })
 
     if (this.eventEmitter) {
       this.eventEmitter.emit("stayea.pms.stock.updated", {
         partnerId,
         itemId: dto.itemId,
-        currentStock: nextStock,
+        currentStock: result.nextStock,
       })
     }
 
-    return result
+    return { item: result.item, transaction: result.transaction }
   }
 
   async getInventoryTransactions(partnerId: string, itemId?: string, limit = 40) {
@@ -1542,98 +1647,72 @@ export class StayeaPmsService {
    * Get or create linked reservation and folio for a marketplace partner order
    */
   async getOrCreateOrderFolio(partnerId: string, orderId: string) {
-    const orderMatch = or(
-      eq(partnerOrdersTable.id, orderId),
-      eq(partnerOrdersTable.orderCode, orderId)
-    )
+    if (!partnerId) {
+      throw new NotFoundException(`Không xác định được cơ sở cho đơn hàng #${orderId}`)
+    }
 
-    let [order] = await this.db
-      .select()
-      .from(partnerOrdersTable)
-      .where(
-        partnerId
-          ? and(orderMatch, eq(partnerOrdersTable.partnerId, partnerId))
-          : orderMatch
+    const targetReservationId = await this.db.transaction(async tx => {
+      const orderMatch = or(
+        eq(partnerOrdersTable.id, orderId),
+        eq(partnerOrdersTable.orderCode, orderId)
       )
-      .limit(1)
 
-    // Fallback: If not matched with specific partnerId, resolve directly by ID/Code
-    if (!order) {
-      const [orderAny] = await this.db
+      const [order] = await tx
         .select()
         .from(partnerOrdersTable)
-        .where(orderMatch)
+        .where(and(orderMatch, eq(partnerOrdersTable.partnerId, partnerId)))
         .limit(1)
-      if (orderAny) {
-        order = orderAny
-        partnerId = order.partnerId
+
+      if (!order) {
+        throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}`)
       }
-    }
 
-    if (!order) {
-      throw new NotFoundException(`Không tìm thấy đơn hàng #${orderId}`)
-    }
+      if (!["stay", "combo"].includes(order.serviceType)) throw new BadRequestException("Hóa đơn phòng chỉ áp dụng cho lưu trú.")
+      await lockSupply(tx, order.serviceId)
+      const [booking] = order.bookingId ? await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).limit(1).for("update") : []
 
-    // 1. Look for existing linked reservation
-    let [res] = await this.db
-      .select()
-      .from(stayeaPmsReservationsTable)
-      .where(
-        and(
-          eq(stayeaPmsReservationsTable.partnerId, partnerId),
-          or(
-            eq(stayeaPmsReservationsTable.partnerOrderId, order.id),
-            order.bookingId
-              ? eq(stayeaPmsReservationsTable.bookingId, order.bookingId)
-              : sql`false`,
-            eq(stayeaPmsReservationsTable.reservationCode, order.orderCode)
+      // 1. Look for existing linked reservation
+      let [res] = await tx
+        .select()
+        .from(stayeaPmsReservationsTable)
+        .where(
+          and(
+            eq(stayeaPmsReservationsTable.partnerId, partnerId),
+            or(
+              eq(stayeaPmsReservationsTable.partnerOrderId, order.id),
+              order.bookingId
+                ? eq(stayeaPmsReservationsTable.bookingId, order.bookingId)
+                : sql`false`,
+              eq(stayeaPmsReservationsTable.reservationCode, order.orderCode)
+            )
           )
         )
-      )
-      .limit(1)
-
-    // 2. If not found, auto-create reservation + folio
-    let targetReservationId = res?.id
-
-    if (!targetReservationId) {
-      // Find or create default room type for this partner
-      const [existingRoomType] = await this.db
-        .select()
-        .from(stayeaPmsRoomTypesTable)
-        .where(eq(stayeaPmsRoomTypesTable.partnerId, partnerId))
         .limit(1)
 
-      let roomTypeId = existingRoomType?.id
+      // 2. If not found, auto-create reservation + folio
+      let targetReservationId = res?.id
 
-      if (!roomTypeId) {
-        const rtId = generateUid("rt")
-        const rtCode = generateCode("RT")
-        const [createdRt] = await this.db
-          .insert(stayeaPmsRoomTypesTable)
-          .values({
-            id: rtId,
-            partnerId,
-            name: order.serviceTitle || "Hạng phòng tiêu chuẩn",
-            code: rtCode,
-            basePrice: order.unitPrice || "0",
-            maxOccupancy: 4,
-            maxAdults: 2,
-            maxChildren: 2,
-          })
-          .returning()
-        roomTypeId = createdRt?.id || rtId
-      }
+      if (!targetReservationId) {
+        if (!["partner_accepted", "in_progress"].includes(order.status) || (order.bookingId && booking?.status !== "confirmed")) throw new ConflictException("Đơn chưa được tiếp nhận hoặc đã kết thúc.")
+        const [roomType] = await tx.select({ id: stayeaPmsRoomTypesTable.id }).from(stayeaPmsRoomTypesTable)
+          .innerJoin(stayeaPmsRoomsTable, eq(stayeaPmsRoomsTable.roomTypeId, stayeaPmsRoomTypesTable.id))
+          .where(and(eq(stayeaPmsRoomTypesTable.partnerId, partnerId), eq(stayeaPmsRoomTypesTable.serviceId, order.serviceId),
+            eq(stayeaPmsRoomsTable.partnerId, partnerId), sql`${stayeaPmsRoomsTable.status} <> 'maintenance'`))
+          .orderBy(stayeaPmsRoomTypesTable.id).limit(1)
+        if (!roomType) throw new ConflictException("Cần liên kết hạng phòng PMS với dịch vụ trước khi tạo hồ sơ lưu trú.")
+        const roomTypeId = roomType.id
+        const paid = booking?.paymentStatus === "paid" ? order.totalAmount : "0"
+        const nights = Math.max(1, (Date.parse(order.endDate || order.startDate) - Date.parse(order.startDate)) / 86400000)
 
-      const resId = generateUid("res")
-      targetReservationId = resId
-      const folioId = generateUid("fol")
-      const folioNumber = generateCode("FOL")
-      const checkInDate = order.startDate ? new Date(order.startDate) : new Date()
-      const checkOutDate = order.endDate
-        ? new Date(order.endDate)
-        : new Date(checkInDate.getTime() + 86400000)
+        const resId = generateUid("res")
+        targetReservationId = resId
+        const folioId = generateUid("fol")
+        const folioNumber = generateCode("FOL")
+        const checkInDate = order.startDate ? new Date(order.startDate) : new Date()
+        const checkOutDate = order.endDate
+          ? new Date(order.endDate)
+          : new Date(checkInDate.getTime() + 86400000)
 
-      await this.db.transaction(async (tx) => {
         await tx.insert(stayeaPmsReservationsTable).values({
           id: resId,
           reservationCode: order.orderCode,
@@ -1645,15 +1724,15 @@ export class StayeaPmsService {
           guestName: order.customerName,
           guestPhone: order.customerPhone,
           guestEmail: order.customerEmail || null,
-          guestCount: order.quantity || 1,
+          guestCount: booking?.guestCount || order.quantity || 1,
           expectedCheckIn: checkInDate,
           expectedCheckOut: checkOutDate,
-          actualCheckIn: new Date(),
-          roomRate: order.unitPrice || "0",
-          totalNights: 1,
-          status: "checked_in",
-          depositAmount: order.totalAmount || "0",
-          paymentStatus: "paid",
+
+          roomRate: String(Number(order.totalAmount) / nights),
+          totalNights: nights,
+          status: "confirmed",
+          depositAmount: paid,
+          paymentStatus: booking?.paymentStatus === "paid" ? "paid" : "unpaid",
           specialRequests: order.customerNote || null,
           createdBy: "STAYEA Marketplace",
         })
@@ -1669,8 +1748,8 @@ export class StayeaPmsService {
           surcharges: "0",
           discountAmount: "0",
           totalAmount: order.totalAmount || "0",
-          paidAmount: order.totalAmount || "0",
-          remainingBalance: "0",
+          paidAmount: paid,
+          remainingBalance: String(Number(order.totalAmount) - Number(paid)),
           status: "open",
         })
 
@@ -1680,15 +1759,16 @@ export class StayeaPmsService {
           partnerId,
           folioId,
           itemType: "room_charge",
-          description: `Tiền phòng ${order.serviceTitle} (Đã bảo chứng thanh toán qua STAYEA)`,
+          description: order.serviceType === "combo" ? `Gói đã đặt: ${order.serviceTitle}` : `Tiền phòng ${order.serviceTitle}`,
           quantity: "1",
           unitPrice: order.totalAmount || "0",
           amount: order.totalAmount || "0",
           recordedBy: "Hệ thống STAYEA",
         })
-      })
-    }
+      }
 
+      return targetReservationId
+    })
     return this.getFolio(partnerId, targetReservationId)
   }
 

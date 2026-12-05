@@ -86,9 +86,12 @@ export class StayeaBlogService {
       .select()
       .from(articlesTable)
       .where(
-        isUuid
-          ? eq(articlesTable.id, idOrSlug)
-          : eq(articlesTable.slug, idOrSlug)
+        and(
+          eq(articlesTable.status, "published"),
+          isUuid
+            ? eq(articlesTable.id, idOrSlug)
+            : eq(articlesTable.slug, idOrSlug)
+        )
       )
       .limit(1)
 
@@ -206,7 +209,7 @@ export class StayeaBlogService {
   /**
    * 6. Update a blog article
    */
-  async updateBlog(id: string, dto: UpdateBlogDto, partnerId?: string) {
+  async updateBlog(id: string, dto: UpdateBlogDto, partnerId?: string, requirePartnerMatch = false) {
     const [existing] = await this.db
       .select()
       .from(articlesTable)
@@ -217,7 +220,7 @@ export class StayeaBlogService {
       throw new NotFoundException("Bài viết không tồn tại")
     }
 
-    if (partnerId && existing.partnerId !== partnerId) {
+    if ((requirePartnerMatch || partnerId) && existing.partnerId !== partnerId) {
       throw new BadRequestException("Bạn không có quyền chỉnh sửa bài viết này")
     }
 
@@ -248,7 +251,7 @@ export class StayeaBlogService {
   /**
    * 7. Delete a blog article
    */
-  async deleteBlog(id: string, partnerId?: string) {
+  async deleteBlog(id: string, partnerId?: string, requirePartnerMatch = false) {
     const [existing] = await this.db
       .select()
       .from(articlesTable)
@@ -259,7 +262,7 @@ export class StayeaBlogService {
       throw new NotFoundException("Bài viết không tồn tại")
     }
 
-    if (partnerId && existing.partnerId !== partnerId) {
+    if ((requirePartnerMatch || partnerId) && existing.partnerId !== partnerId) {
       throw new BadRequestException("Bạn không có quyền xóa bài viết này")
     }
 

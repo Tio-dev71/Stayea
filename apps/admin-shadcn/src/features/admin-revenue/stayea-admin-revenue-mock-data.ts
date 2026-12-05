@@ -39,6 +39,8 @@ export interface RevenueOrderItem {
   status: "paid" | "pending" | "refunded"
   statusLabel: string
   commissionAmount: number
+  paymentMethod?: string
+  location?: string
   commissionFormatted: string
 }
 

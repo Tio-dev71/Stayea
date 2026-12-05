@@ -19,7 +19,8 @@ export function OAuthCallbackPage() {
         localStorage.setItem('stayea_token', token)
         localStorage.setItem('stayea_auth_state', 'logged_in')
       }
-      const returnUrl = searchParams.get('returnUrl') || searchParams.get('redirectTo') || '/'
+      const rawReturn = searchParams.get('returnUrl') || searchParams.get('redirectTo') || '/'
+      const returnUrl = rawReturn.startsWith('/') && !rawReturn.startsWith('//') ? rawReturn : '/'
       // Retrieve user profile to store user cookie with role (e.g. ADMIN)
       import('@/lib/stayea-api-service').then(({ stayeaApi }) => {
         stayeaApi.getProfile().then((profile) => {

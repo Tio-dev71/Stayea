@@ -123,9 +123,43 @@ export const envSchema = z.object({
 
   THROTTLE_LIMIT: z
     .string()
-    .default('100000')
+    .default('120')
     .transform((value) => Number.parseInt(value, 10))
     .refine((value) => value > 0, { message: 'THROTTLE_LIMIT must be greater than 0' }),
+
+  PAYMENT_WEBHOOK_SECRET: z.string().optional(),
+  SEPAY_API_KEY: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.NODE_ENV === 'production') {
+    if (data.JWT_SECRET === 'your-secret-key-change-me-in-production-min-32-chars') {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['JWT_SECRET'],
+        message: 'JWT_SECRET must be changed from the default placeholder in production',
+      })
+    }
+    if (!data.ALLOWED_ORIGINS || data.ALLOWED_ORIGINS.length === 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['ALLOWED_ORIGINS'],
+        message: 'ALLOWED_ORIGINS must be configured in production',
+      })
+    }
+    if (!data.PAYMENT_WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['PAYMENT_WEBHOOK_SECRET'],
+        message: 'PAYMENT_WEBHOOK_SECRET is required in production',
+      })
+    }
+    if (!data.SEPAY_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['SEPAY_API_KEY'],
+        message: 'SEPAY_API_KEY is required in production',
+      })
+    }
+  }
 })
 
 /**

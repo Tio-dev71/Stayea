@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto"
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
@@ -9,11 +9,12 @@ import {
   Post,
   Query,
   Request,
-  UnauthorizedException,
 } from "@nestjs/common"
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger"
+import { Throttle } from "@nestjs/throttler"
 
 import { Public } from "@/shared-kernel/infrastructure/decorators/public.decorator"
+import { Roles } from "@/shared-kernel/infrastructure/decorators/roles.decorator"
 import { UseEnvelope } from "@/shared-kernel/infrastructure/decorators/use-envelope.decorator"
 
 import {
@@ -37,6 +38,7 @@ export class StayeaPartnerController {
   // -------------------------------------------------------------
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Post("orders/draft")
   @ApiOperation({
     summary: "AI Agent or Customer creates draft order for Admin review (Status: pending_admin)",
@@ -67,9 +69,10 @@ export class StayeaPartnerController {
     return this.partnerService.getInventory(serviceId, startDate, endDate)
   }
 
-  @Public()
+  @ApiBearerAuth()
+  @Roles("ADMIN")
   @Get("directory")
-  @ApiOperation({ summary: "Get public partner directory for Partner Hub" })
+  @ApiOperation({ summary: "Admin: Get partner directory" })
   async getPartnerDirectory() {
     return this.partnerService.getAllPartnersForAdmin()
   }
@@ -116,173 +119,147 @@ export class StayeaPartnerController {
     return this.partnerService.updateProfile(req.user.id, dto)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Get("summary")
   @UseEnvelope()
   @ApiOperation({ summary: "Get partner dashboard KPIs, recent orders and metrics" })
   async getSummary(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    if (!targetPartnerId) {
-      const [first] = await this.partnerService.getAllPartnersForAdmin()
-      targetPartnerId = first ? first.id : undefined
-    }
-    if (!targetPartnerId) return null
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
     return this.partnerService.getPartnerSummary(targetPartnerId)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Get("services")
   @UseEnvelope()
   @ApiOperation({ summary: "Get all services of current partner" })
   async getMyServices(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    if (!targetPartnerId) {
-      const [first] = await this.partnerService.getAllPartnersForAdmin()
-      targetPartnerId = first ? first.id : undefined
-    }
-    if (!targetPartnerId) return []
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
     return this.partnerService.getPartnerServices(targetPartnerId)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Post("services")
   @UseEnvelope()
   @ApiOperation({ summary: "Create a new partner service (Homestay, Car fleet, Tour)" })
   async createService(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Body() dto: CreatePartnerServiceDto
   ) {
-    let partnerId = dto.partnerId
-    if (!partnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) partnerId = profile.id
-    }
-    if (!partnerId) {
-      const [firstPartner] = await this.partnerService.getAllPartnersForAdmin()
-      partnerId =
-        firstPartner?.id || `ptn_${randomUUID().replace(/-/g, "").slice(0, 10)}`
-    }
-    return this.partnerService.createService(partnerId, dto, req.user?.id)
+    const partnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      dto.partnerId
+    )
+    return this.partnerService.createService(partnerId, dto)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Patch("services/:id")
   @UseEnvelope()
   @ApiOperation({ summary: "Update service details, price, images" })
   async updateService(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Param("id") serviceId: string,
     @Body() dto: UpdatePartnerServiceDto,
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    return this.partnerService.updateService(targetPartnerId || "", serviceId, dto)
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
+    return this.partnerService.updateService(targetPartnerId, serviceId, dto)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Delete("services/:id")
   @UseEnvelope()
   @ApiOperation({ summary: "Delete service" })
   async deleteService(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Param("id") serviceId: string,
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    return this.partnerService.deleteService(targetPartnerId || "", serviceId)
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
+    return this.partnerService.deleteService(targetPartnerId, serviceId)
   }
 
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Post("inventory/bulk")
   @UseEnvelope()
   @ApiOperation({ summary: "Bulk update availability / prices for date ranges" })
   async bulkUpdateInventory(
-    @Request() req: { user: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Body() dto: BulkUpdateInventoryDto,
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    if (!targetPartnerId) {
-      throw new UnauthorizedException("Chưa có hồ sơ đối tác hợp lệ để cập nhật tồn kho")
-    }
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
     return this.partnerService.bulkUpdateInventory(targetPartnerId, dto)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Get("orders")
   @UseEnvelope()
   @ApiOperation({ summary: "Get all orders assigned to current partner" })
   async getMyOrders(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Query("partnerId") partnerId?: string,
     @Query("status") status?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    if (!targetPartnerId) {
-      const [first] = await this.partnerService.getAllPartnersForAdmin()
-      targetPartnerId = first ? first.id : undefined
-    }
-    if (!targetPartnerId) return []
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
     return this.partnerService.getPartnerOrders(targetPartnerId, status)
   }
 
-  @Public()
   @ApiBearerAuth()
+  @Roles("PARTNER")
   @Patch("orders/:id/respond")
   @UseEnvelope()
   @ApiOperation({ summary: "Partner accepts or declines order sent from Admin" })
   async respondOrder(
-    @Request() req: { user?: { id: string } },
+    @Request() req: { user: { id: string; roles?: string[] } },
     @Param("id") orderId: string,
     @Body() dto: PartnerOrderRespondDto,
     @Query("partnerId") partnerId?: string
   ) {
-    let targetPartnerId = partnerId
-    if (!targetPartnerId && req.user?.id) {
-      const profile = await this.partnerService.getProfileByUserId(req.user.id)
-      if (profile) targetPartnerId = profile.id
-    }
-    if (!targetPartnerId) {
-      const [first] = await this.partnerService.getAllPartnersForAdmin()
-      targetPartnerId = first ? first.id : undefined
-    }
-    if (!targetPartnerId) throw new Error("Chưa có hồ sơ đối tác")
+    const targetPartnerId = await this.partnerService.resolveAuthorizedPartnerId(
+      req.user.id,
+      req.user.roles,
+      partnerId
+    )
+    if (!targetPartnerId) throw new BadRequestException("Chưa có hồ sơ đối tác")
     return this.partnerService.partnerRespondOrder(targetPartnerId, orderId, dto)
   }
 }

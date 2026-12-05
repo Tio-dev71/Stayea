@@ -1,3 +1,5 @@
+import { Request } from "@nestjs/common"
+import { StayeaFleetService } from "./stayea-fleet.service.js"
 import {
   Body,
   Controller,
@@ -25,7 +27,17 @@ import { StayeaPartnerService } from "@/modules/stayea/partner/stayea-partner.se
 @ApiBearerAuth()
 @Roles("ADMIN")
 export class StayeaPartnerAdminController {
-  constructor(private readonly partnerService: StayeaPartnerService) {}
+  constructor(private readonly partnerService: StayeaPartnerService, private readonly fleet: StayeaFleetService) {}
+
+  @Get(":partnerId/fleet")
+  fleetList(@Param("partnerId") partnerId: string) {
+    return this.fleet.reviewList(partnerId)
+  }
+
+  @Patch(":partnerId/fleet/:id/verify")
+  verifyVehicle(@Param("partnerId") partnerId: string, @Param("id") id: string, @Request() req: { user: { id: string } }, @Body() input: { registrationReference: string; insuranceUntil: string }) {
+    return this.fleet.verify(partnerId, id, req.user.id, input.registrationReference, input.insuranceUntil)
+  }
 
   @Post()
   @UseEnvelope()

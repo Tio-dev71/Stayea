@@ -364,7 +364,8 @@ export function ServiceDetailPage({
 
   // Calculations & Promo
   const supplyBooking = type === "stay" || type === "transport"
-  const byTrip = type === "transport" && !/ngày|day/i.test(activeItem.priceUnit || activeItem.unit || "ngày")
+  const normalizedUnit = String(activeItem.priceUnit || activeItem.unit || "ngày").normalize("NFC")
+  const byTrip = type === "transport" && !/ngày|day/i.test(normalizedUnit)
   const endDate = byTrip ? checkInDate : checkOutDate
   const unitsCount = type === "stay" || (type === "transport" && !byTrip) ? numberOfNights : type === "experience" ? totalGuests : 1
   const quoteKey = new URLSearchParams({ kind: type, id: activeItem.id || "", start: checkInDate, end: endDate, guests: String(totalGuests) }).toString()
@@ -384,6 +385,8 @@ export function ServiceDetailPage({
     return () => controller.abort()
   }, [quoteKey, supplyBooking, quoteRevision, activeItem.id, endDate, checkInDate])
   const liveAmount = quote?.key === quoteKey ? quote.amount : undefined
+  const supplyError = quote?.key === quoteKey ? quote.error : undefined
+  const isCheckingSupply = supplyBooking && liveAmount === undefined && !supplyError
   const waitingForSupply = supplyBooking && liveAmount === undefined
   const subtotal = liveAmount ?? adjustedUnitPrice * unitsCount
   const totalAmount = subtotal
@@ -1142,14 +1145,37 @@ export function ServiceDetailPage({
 
               {/* Main Action Buttons */}
               <div className="space-y-2.5 pt-2">
+                {supplyError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900"
+                  >
+                    <p className="font-semibold">{supplyError}</p>
+                    <p className="mt-0.5 text-[11px] text-amber-800">
+                      Vui lòng đổi ngày khác hoặc bấm Zalo / Hotline bên dưới để được hỗ trợ điều xe ngay.
+                    </p>
+                  </div>
+                )}
                 <button
                   type="button"
                   disabled={waitingForSupply}
                   onClick={handleOpenBooking}
-                  className="w-full py-3.5 px-4 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white font-bold text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+                  className="w-full py-3.5 px-4 rounded-xl bg-[#0c3b40] hover:bg-[#072528] text-white font-bold text-sm shadow-md hover:shadow-lg transition-all active:scale-[0.98] disabled:bg-slate-200 disabled:text-slate-500 disabled:hover:bg-slate-200 disabled:shadow-none disabled:cursor-not-allowed disabled:active:scale-100 flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4 text-amber-300" />
-                  <span>{type === "transport" ? "Đặt xe" : type === "stay" ? "Đặt chỗ nghỉ" : "Đặt dịch vụ"}</span>
+                  <Sparkles className={`w-4 h-4 ${waitingForSupply ? "text-slate-400" : "text-amber-300"}`} />
+                  <span>
+                    {isCheckingSupply
+                      ? "Đang kiểm tra lịch trống..."
+                      : supplyError
+                        ? type === "transport"
+                          ? "Chưa có xe trống ngày này"
+                          : "Hết chỗ ngày đã chọn"
+                        : type === "transport"
+                          ? "Đặt xe"
+                          : type === "stay"
+                            ? "Đặt chỗ nghỉ"
+                            : "Đặt dịch vụ"}
+                  </span>
                 </button>
               </div>
 

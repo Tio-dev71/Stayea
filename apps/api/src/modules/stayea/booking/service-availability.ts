@@ -228,7 +228,7 @@ export async function checkSupply(
   const maxGuests = Number(service?.attributes.maxGuests ?? stay?.maxGuests)
   if (maxGuests > 0 && guests > maxGuests * quantity)
     throw new BadRequestException('Số khách vượt sức chứa.')
-  const daily = kind === 'stay' || /ngày|day/i.test(service?.unit ?? '')
+  const daily = kind === 'stay' || /ngày|day/i.test((service?.unit ?? '').normalize('NFC'))
   if (!daily && end !== start)
     throw new BadRequestException('Dịch vụ theo chuyến cần ngày đón và trả trùng nhau.')
   const periods = Math.max(1, (finish - begin) / dayMs)

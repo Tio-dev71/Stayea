@@ -634,7 +634,7 @@ export class StayeaPartnerService implements OnModuleInit {
         originalPrice: dto.originalPrice ? dto.originalPrice.toString() : null,
         unit: dto.unit || (dto.serviceType === "transport" ? "ngày" : "đêm"),
         images: dto.images || [],
-        attributes: { ...dto.attributes, ...(dto.serviceType === "transport" && /ngày|day/i.test(dto.unit || "ngày") ? { requiresVerifiedFleet: true } : {}) },
+        attributes: { ...dto.attributes, ...(dto.serviceType === "transport" && /ngày|day/i.test((dto.unit || "ngày").normalize("NFC")) ? { requiresVerifiedFleet: true } : {}) },
         status: serviceStatus,
       })
       .returning()

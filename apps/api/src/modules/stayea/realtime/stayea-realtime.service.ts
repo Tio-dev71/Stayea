@@ -29,10 +29,11 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly eventBus$ = new Subject<StayeaRealtimeMessage>()
   private pubClient: RedisPubSubClient | null = null
   private subClient: RedisPubSubClient | null = null
+  private destroyed = false
 
   constructor(@Optional() private readonly configService?: ConfigService<Env, true>) {}
 
-  async onModuleInit() {
+  onModuleInit() {
     const nodeEnv = this.configService?.get("NODE_ENV", { infer: true }) || process.env["NODE_ENV"]
     const redisUrl =
       this.configService?.get("REDIS_URL", { infer: true }) || process.env["REDIS_URL"]
@@ -40,24 +41,47 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
       return
     }
 
+    // Never block NestJS HTTP bootstrap waiting on Redis; connect in background and fall back to local bus if unreachable.
+    void this.connectRedisPubSub(redisUrl)
+  }
+
+  private async connectRedisPubSub(redisUrl: string) {
+    const socketOptions = {
+      connectTimeout: 3000,
+      reconnectStrategy: (retries: number) =>
+        retries >= 5 ? new Error("Redis Pub/Sub reconnect limit reached") : Math.min(retries * 500, 3000),
+    }
+
+    const pub = createClient({ url: redisUrl, socket: socketOptions })
+    const sub = createClient({ url: redisUrl, socket: socketOptions })
+
+    pub.on("error", (err) => {
+      this.logger.warn(`[Realtime Redis Pub] ${err instanceof Error ? err.message : String(err)}`)
+    })
+    sub.on("error", (err) => {
+      this.logger.warn(`[Realtime Redis Sub] ${err instanceof Error ? err.message : String(err)}`)
+    })
+
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null
     try {
-      const pub = createClient({
-        url: redisUrl,
-        socket: { reconnectStrategy: (retries) => Math.min(retries * 250, 5000) },
-      })
-      const sub = createClient({
-        url: redisUrl,
-        socket: { reconnectStrategy: (retries) => Math.min(retries * 250, 5000) },
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => reject(new Error("Redis Pub/Sub connect timed out after 5s")), 5000)
       })
 
-      pub.on("error", (err) => {
-        this.logger.warn(`[Realtime Redis Pub] ${err instanceof Error ? err.message : String(err)}`)
-      })
-      sub.on("error", (err) => {
-        this.logger.warn(`[Realtime Redis Sub] ${err instanceof Error ? err.message : String(err)}`)
-      })
+      await Promise.race([Promise.all([pub.connect(), sub.connect()]), timeoutPromise])
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle)
+        timeoutHandle = null
+      }
 
-      await Promise.all([pub.connect(), sub.connect()])
+      if (this.destroyed) {
+        await Promise.allSettled([
+          pub.isOpen ? pub.quit() : Promise.resolve(),
+          sub.isOpen ? sub.quit() : Promise.resolve(),
+        ])
+        return
+      }
+
       await sub.subscribe(REDIS_PUBSUB_CHANNEL, (raw) => {
         try {
           const parsed = JSON.parse(raw) as StayeaRealtimeMessage
@@ -73,6 +97,13 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
       this.subClient = sub
       this.logger.log("Stayea realtime cross-worker Redis Pub/Sub active")
     } catch (err) {
+      if (timeoutHandle) {
+        clearTimeout(timeoutHandle)
+      }
+      await Promise.allSettled([
+        pub.isOpen ? pub.disconnect() : Promise.resolve(),
+        sub.isOpen ? sub.disconnect() : Promise.resolve(),
+      ])
       this.logger.warn(
         `Redis Pub/Sub unavailable; falling back to local in-memory realtime bus: ${
           err instanceof Error ? err.message : String(err)
@@ -82,6 +113,7 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    this.destroyed = true
     this.eventBus$.complete()
     const sub = this.subClient
     const pub = this.pubClient

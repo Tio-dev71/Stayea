@@ -101,9 +101,20 @@ export class StayeaRealtimeController {
     @Req() req: Request,
     @Res() res: Response
   ): Promise<void> {
-    const targetChannel = (channel || "global").toLowerCase().trim()
+    const rawChannel = (channel || "global").trim()
+    const lowerChannel = rawChannel.toLowerCase()
+    let targetChannel = rawChannel
 
-    if (targetChannel !== "global") {
+    const isPublicServiceChannel = lowerChannel.startsWith("public:service:")
+    if (lowerChannel === "global") {
+      targetChannel = "global"
+    } else if (isPublicServiceChannel) {
+      const serviceId = rawChannel.slice("public:service:".length).trim()
+      if (!/^[a-zA-Z0-9_-]{3,80}$/.test(serviceId)) {
+        throw new ForbiddenException("Kênh realtime dịch vụ không hợp lệ")
+      }
+      targetChannel = `public:service:${serviceId}`
+    } else {
       const token = this.extractToken(req)
       const jwtUser = token ? this.verifyJwt(token) : null
       if (!jwtUser?.sub) {
@@ -117,18 +128,25 @@ export class StayeaRealtimeController {
           : []
       const isAdmin = roles.includes("ADMIN")
 
-      if (targetChannel === "admin" || targetChannel.startsWith("admin:")) {
+      if (lowerChannel === "admin" || lowerChannel.startsWith("admin:")) {
         if (!isAdmin) {
           throw new ForbiddenException("Không có quyền truy cập kênh realtime quản trị")
         }
-      } else if (targetChannel.startsWith("partner:")) {
-        const partnerId = targetChannel.slice("partner:".length)
-        await this.partnerService.resolveAuthorizedPartnerId(jwtUser.sub, roles, partnerId)
-      } else if (targetChannel.startsWith("user:")) {
-        const userId = targetChannel.slice("user:".length)
-        if (!isAdmin && userId !== jwtUser.sub.toLowerCase()) {
+        targetChannel = lowerChannel
+      } else if (lowerChannel.startsWith("partner:")) {
+        const partnerId = rawChannel.slice("partner:".length).trim()
+        const resolvedId = await this.partnerService.resolveAuthorizedPartnerId(
+          jwtUser.sub,
+          roles,
+          partnerId
+        )
+        targetChannel = `partner:${resolvedId}`
+      } else if (lowerChannel.startsWith("user:")) {
+        const userId = rawChannel.slice("user:".length).trim()
+        if (!isAdmin && userId !== jwtUser.sub) {
           throw new ForbiddenException("Không có quyền truy cập kênh realtime người dùng khác")
         }
+        targetChannel = `user:${userId}`
       } else {
         throw new ForbiddenException("Kênh realtime không hợp lệ")
       }

@@ -21,6 +21,7 @@ import { BookingsTabs } from "./bookings-tabs"
 import { BookingCard } from "./booking-card"
 import { BookingsSupportBanner } from "./bookings-support-banner"
 import { stayeaApi } from "@/lib/stayea-api-service"
+import { useStayeaRealtime } from "@/lib/stayea-realtime"
 import type { ServiceBookingItem } from "@/features/landing/data/stayea-mock-data"
 import QRCode from "qrcode"
 
@@ -36,14 +37,29 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
   const [currentPage, setCurrentPage] = React.useState<number>(1)
   const [liveBookings, setLiveBookings] = React.useState<ServiceBookingItem[]>([])
   const [customerName, setCustomerName] = React.useState<string>("Quý khách")
+  const [currentUserId, setCurrentUserId] = React.useState<string | null>(null)
+  const [bookingsRevision, setBookingsRevision] = React.useState(0)
 
   React.useEffect(() => {
     stayeaApi.getProfile().then((u) => {
-      if (u && (u.displayName || u.name)) {
-        setCustomerName(u.displayName || u.name)
+      if (u) {
+        if (u.id) setCurrentUserId(u.id)
+        if (u.displayName || u.name) setCustomerName(u.displayName || u.name)
       }
     }).catch(() => {})
+  }, [])
 
+  useStayeaRealtime(
+    currentUserId ? `user:${currentUserId}` : null,
+    {
+      "booking:created": () => setBookingsRevision((v) => v + 1),
+      "booking:updated": () => setBookingsRevision((v) => v + 1),
+      "payment:updated": () => setBookingsRevision((v) => v + 1),
+    },
+    { onSync: () => setBookingsRevision((v) => v + 1) }
+  )
+
+  React.useEffect(() => {
     async function fetchBookings() {
       try {
         const raw = await stayeaApi.getUserBookings()
@@ -89,7 +105,7 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
       }
     }
     fetchBookings()
-  }, [])
+  }, [bookingsRevision])
   const [notificationMsg, setNotificationMsg] = React.useState<string | null>(null)
 
   // Modals

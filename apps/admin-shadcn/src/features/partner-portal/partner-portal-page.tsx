@@ -118,6 +118,8 @@ export function PartnerPortalPage({
   // Orders State (filtered to current partner)
   const [allOrders, setAllOrders] = useState<PartnerOrderData[]>([])
   const [fleetRevision, setFleetRevision] = useState(0)
+  const [profilesRevision, setProfilesRevision] = useState(0)
+  const [servicesRevision, setServicesRevision] = useState(0)
 
   // 1. Load Partners
   useEffect(() => {
@@ -205,7 +207,7 @@ export function PartnerPortalPage({
     return () => {
       isMounted = false
     }
-  }, [])
+  }, [profilesRevision])
 
   // 2. Load Services for current partner
   useEffect(() => {
@@ -237,7 +239,7 @@ export function PartnerPortalPage({
       .catch(() => {
         setAllServices([])
       })
-  }, [currentProfile?.id])
+  }, [currentProfile?.id, servicesRevision])
 
   // 3. Load Orders for current partner
   const loadPartnerOrders = (partnerId: string) => {
@@ -294,7 +296,7 @@ export function PartnerPortalPage({
     loadPartnerOrders(currentProfile.id)
   }, [currentProfile?.id])
 
-  // Realtime zero-F5 sync for Partner Hub
+  // Realtime zero-F5 sync for Partner Hub (orders, profile approval, services, fleet & calendar)
   useStayeaRealtime(
     currentProfile ? `partner:${currentProfile.id}` : null,
     {
@@ -316,6 +318,34 @@ export function PartnerPortalPage({
         }
       },
       "pms:reservation:created": () => {
+        if (currentProfile) {
+          loadPartnerOrders(currentProfile.id)
+        }
+      },
+      "partner:updated": (data) => {
+        setProfilesRevision((v) => v + 1)
+        if (data?.status === "approved") {
+          toast.success("Hồ sơ đối tác của bạn vừa được Admin phê duyệt! Bạn có thể bật mở bán dịch vụ ngay.")
+        }
+      },
+      "service:updated": () => {
+        setServicesRevision((v) => v + 1)
+      },
+      "fleet:updated": (data) => {
+        setFleetRevision((v) => v + 1)
+        if (data?.action === "verified") {
+          toast.success(`Biển số ${data.plate || ""} vừa được Admin xác minh — lịch mở bán đã tự cập nhật!`)
+        }
+      },
+      "inventory:updated": () => {
+        setFleetRevision((v) => v + 1)
+      },
+    },
+    {
+      onSync: () => {
+        setProfilesRevision((v) => v + 1)
+        setServicesRevision((v) => v + 1)
+        setFleetRevision((v) => v + 1)
         if (currentProfile) {
           loadPartnerOrders(currentProfile.id)
         }
@@ -830,6 +860,7 @@ export function PartnerPortalPage({
                   partnerId={currentProfile.id}
                   services={currentServices}
                   orders={currentOrders}
+                  fleetRevision={fleetRevision}
                   refresh={() => loadPartnerOrders(currentProfile.id)}
                   onFleetChange={() => setFleetRevision((v) => v + 1)}
                 />

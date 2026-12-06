@@ -4,7 +4,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
   fleetVehiclesTable,
   partnerOrdersTable,
@@ -22,7 +24,10 @@ import { businessDate, calendarTime, lockSupply } from '@/modules/stayea/booking
 
 @Injectable()
 export class StayeaFleetService {
-  constructor(@Inject(DB_TOKEN) private readonly db: DrizzleDb) {}
+  constructor(
+    @Inject(DB_TOKEN) private readonly db: DrizzleDb,
+    @Optional() private readonly eventEmitter?: EventEmitter2,
+  ) {}
 
   private async service(db: DrizzleDb, partnerId: string, serviceId: string) {
     const [service] = await db
@@ -106,6 +111,13 @@ export class StayeaFleetService {
       )
       .returning()
     if (!verified) throw new ConflictException('Hồ sơ đã thay đổi, hết hạn hoặc sai đối tác.')
+    this.eventEmitter?.emit('stayea.fleet.updated', {
+      partnerId,
+      serviceId: verified.serviceId,
+      vehicleId: verified.id,
+      plate: verified.plate,
+      action: 'verified',
+    })
     return verified
   }
 
@@ -163,6 +175,17 @@ export class StayeaFleetService {
         .returning()
       if (!added) throw new ConflictException('Biển số đã được đăng ký.')
       return added
+    }).then((saved) => {
+      if (saved) {
+        this.eventEmitter?.emit('stayea.fleet.updated', {
+          partnerId,
+          serviceId,
+          vehicleId: saved.id,
+          plate: saved.plate,
+          action: 'saved',
+        })
+      }
+      return saved
     })
   }
 
@@ -257,6 +280,16 @@ export class StayeaFleetService {
           })
           .returning()
       )[0]
+    }).then((handover) => {
+      if (handover) {
+        this.eventEmitter?.emit('stayea.fleet.updated', {
+          partnerId,
+          orderId,
+          vehicleId: handover.vehicleId,
+          action: 'handover',
+        })
+      }
+      return handover
     })
   }
 
@@ -314,6 +347,16 @@ export class StayeaFleetService {
           .where(eq(rentalHandoversTable.orderId, orderId))
           .returning()
       )[0]
+    }).then((returned) => {
+      if (returned) {
+        this.eventEmitter?.emit('stayea.fleet.updated', {
+          partnerId,
+          orderId,
+          vehicleId: returned.vehicleId,
+          action: 'returned',
+        })
+      }
+      return returned
     })
   }
 }

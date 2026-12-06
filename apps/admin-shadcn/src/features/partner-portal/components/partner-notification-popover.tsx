@@ -81,14 +81,14 @@ export function PartnerNotificationPopover({
   }, [fetchNotifications])
 
   // Realtime instant push for notifications
-  useStayeaRealtime(partnerId ? `partner:${partnerId}` : "partner", {
+  useStayeaRealtime(partnerId ? `partner:${partnerId}` : null, {
     "notification:new": () => {
       fetchNotifications()
     },
     "partner:order:created": () => {
       fetchNotifications()
     },
-  })
+  }, { onSync: fetchNotifications })
 
   // Close on outside click
   useEffect(() => {

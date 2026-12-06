@@ -13,6 +13,7 @@ import {
 } from "lucide-react"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import type { AdminFleetQueueItem } from "@/lib/stayea-api-service"
+import { useStayeaRealtime } from "@/lib/stayea-realtime"
 
 function todayYmd() {
   return new Intl.DateTimeFormat("en-CA", {
@@ -53,6 +54,20 @@ export function AdminFleetReviewTable({ onUpdated }: AdminFleetReviewTableProps)
   useEffect(() => {
     void loadQueue()
   }, [])
+
+  useStayeaRealtime(
+    "admin",
+    {
+      "fleet:updated": () => {
+        void loadQueue()
+      },
+    },
+    {
+      onSync: () => {
+        void loadQueue()
+      },
+    }
+  )
 
   const stats = useMemo(() => {
     const total = items.length

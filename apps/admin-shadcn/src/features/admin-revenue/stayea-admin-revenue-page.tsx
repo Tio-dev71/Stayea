@@ -4,6 +4,8 @@ import { useState, useEffect, useMemo } from "react"
 import { Download } from "lucide-react"
 import { toast } from "sonner"
 import { stayeaApi } from "@/lib/stayea-api-service"
+import { useStayeaRealtime } from "@/lib/stayea-realtime"
+import { LiveStatusPill } from "@/components/live-status-pill"
 import { StayeaAdminHeader } from "@/features/admin-dashboard/components/stayea-admin-header"
 import { StayeaAdminSidebar } from "@/features/admin-dashboard/components/stayea-admin-sidebar"
 import { StayeaAdminFooter } from "@/features/admin-dashboard/components/stayea-admin-footer"
@@ -40,6 +42,16 @@ export function StayeaAdminRevenuePage({
   const [receipts, setReceipts] = useState<Awaited<ReturnType<typeof stayeaApi.getReconciliationReceipts>> | null>(null)
   const [receiptError, setReceiptError] = useState(false)
   const [resolvingReceiptId, setResolvingReceiptId] = useState<string | null>(null)
+  const [revenueRevision, setRevenueRevision] = useState(0)
+  const realtimeStatus = useStayeaRealtime(
+    "admin",
+    {
+      "payment:updated": () => setRevenueRevision((v) => v + 1),
+      "booking:created": () => setRevenueRevision((v) => v + 1),
+      "booking:updated": () => setRevenueRevision((v) => v + 1),
+    },
+    { onSync: () => setRevenueRevision((v) => v + 1) }
+  )
   const [realTimeline, setRealTimeline] = useState<RevenueTimelinePoint[]>([])
   const [revenueKpis, setRevenueKpis] = useState<RevenueKpiItem[]>([
     {
@@ -132,7 +144,7 @@ export function StayeaAdminRevenuePage({
 
     void stayeaApi.getReconciliationReceipts().then(setReceipts).catch(() => setReceiptError(true))
     fetchRevenueData()
-  }, [])
+  }, [revenueRevision])
 
   // Dynamic categories from real orders
   const dynamicCategoryData: RevenueCategorySlice[] = useMemo(() => {
@@ -317,14 +329,17 @@ export function StayeaAdminRevenuePage({
                 </div>
 
                 {/* Primary Action Button: Xuất báo cáo */}
-                <button
-                  type="button"
-                  onClick={() => downloadOrders(ordersList)}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#007a48] hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer w-fit shrink-0"
-                >
-                  <Download className="w-4 h-4 stroke-[2.2]" />
-                  <span>Xuất danh sách đơn (CSV)</span>
-                </button>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <LiveStatusPill status={realtimeStatus} />
+                  <button
+                    type="button"
+                    onClick={() => downloadOrders(ordersList)}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#007a48] hover:bg-emerald-700 active:bg-emerald-800 text-white text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer w-fit shrink-0"
+                  >
+                    <Download className="w-4 h-4 stroke-[2.2]" />
+                    <span>Xuất danh sách đơn (CSV)</span>
+                  </button>
+                </div>
               </div>
 
               {/* KPI Cards Row (4 cards in a row) */}

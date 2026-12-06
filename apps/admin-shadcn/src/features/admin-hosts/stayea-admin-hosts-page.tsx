@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react"
 import { stayeaApi } from "@/lib/stayea-api-service"
+import { useStayeaRealtime } from "@/lib/stayea-realtime"
+import { LiveStatusPill } from "@/components/live-status-pill"
 import type { HostPartnerItem } from "@/features/admin-hosts/stayea-admin-hosts-mock-data"
 import { StayeaAdminHeader } from "@/features/admin-dashboard/components/stayea-admin-header"
 import { StayeaAdminSidebar } from "@/features/admin-dashboard/components/stayea-admin-sidebar"
@@ -57,6 +59,24 @@ export function StayeaAdminHostsPage({
   const [pendingPayoutsCount, setPendingPayoutsCount] = useState(0)
   const [pendingFleetCount, setPendingFleetCount] = useState(0)
   const [partnersRevision, setPartnersRevision] = useState(0)
+  const [badgesRevision, setBadgesRevision] = useState(0)
+
+  const refreshAdminLive = () => {
+    setPartnersRevision((v) => v + 1)
+    setBadgesRevision((v) => v + 1)
+  }
+
+  const realtimeStatus = useStayeaRealtime(
+    "admin",
+    {
+      "partner:updated": () => refreshAdminLive(),
+      "fleet:updated": () => refreshAdminLive(),
+      "service:updated": () => refreshAdminLive(),
+      "partner:order:created": () => setBadgesRevision((v) => v + 1),
+      "partner:order:updated": () => setBadgesRevision((v) => v + 1),
+    },
+    { onSync: refreshAdminLive }
+  )
 
   // KYC Partner Review Modal State
   const [kycPartner, setKycPartner] = useState<HostPartnerItem | null>(null)
@@ -102,7 +122,7 @@ export function StayeaAdminHostsPage({
         }
       })
       .catch(() => {})
-  }, [])
+  }, [badgesRevision])
 
   useEffect(() => {
     Promise.all([
@@ -360,6 +380,7 @@ export function StayeaAdminHostsPage({
 
               {/* Right Controls */}
               <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto flex-wrap">
+                <LiveStatusPill status={realtimeStatus} />
                 <button
                   type="button"
                   onClick={() => router.push("/hub")}

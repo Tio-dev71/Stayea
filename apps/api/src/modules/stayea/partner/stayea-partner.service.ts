@@ -362,6 +362,12 @@ export class StayeaPartnerService implements OnModuleInit {
       .set({ role: "PARTNER" })
       .where(and(eq(usersTable.id, userId), eq(usersTable.role, "USER")))
 
+    this.eventEmitter?.emit("stayea.partner.updated", {
+      partnerId: newProfile?.id,
+      status: "pending",
+      action: "created",
+    })
+
     return newProfile
   }
 
@@ -531,6 +537,12 @@ export class StayeaPartnerService implements OnModuleInit {
       }
     }
 
+    this.eventEmitter?.emit("stayea.partner.updated", {
+      partnerId: partner.id,
+      status: dto.status,
+      action: "status_updated",
+    })
+
     return updated
   }
 
@@ -698,6 +710,13 @@ export class StayeaPartnerService implements OnModuleInit {
       console.error(`[StayeaPartnerService] Failed to auto-initialize inventory for service ${service.id}:`, invErr)
     }
 
+    this.eventEmitter?.emit("stayea.service.updated", {
+      partnerId,
+      serviceId: service.id,
+      status: service.status,
+      action: "created",
+    })
+
     return service
   }
 
@@ -751,6 +770,12 @@ export class StayeaPartnerService implements OnModuleInit {
     // Automatically sync update into catalog (or remove if inactive/pending)
     if (updated) {
       await this.syncServiceToCatalog(updated)
+      this.eventEmitter?.emit("stayea.service.updated", {
+        partnerId,
+        serviceId: updated.id,
+        status: updated.status,
+        action: "updated",
+      })
     }
 
     return updated
@@ -916,6 +941,14 @@ export class StayeaPartnerService implements OnModuleInit {
     }
 
     return results
+    }).then((results) => {
+      if (results.length > 0) {
+        this.eventEmitter?.emit("stayea.inventory.updated", {
+          partnerId,
+          serviceId: dto.serviceId,
+        })
+      }
+      return results
     })
   }
 
@@ -1576,6 +1609,15 @@ export class StayeaPartnerService implements OnModuleInit {
         .where(eq(partnerProfilesTable.id, updated.partnerId))
         .limit(1)
       await this.syncServiceToCatalog(updated, partner?.businessName)
+    }
+
+    if (updated) {
+      this.eventEmitter?.emit("stayea.service.updated", {
+        partnerId: updated.partnerId,
+        serviceId: updated.id,
+        status: updated.status,
+        action: "admin_status_updated",
+      })
     }
 
     return updated

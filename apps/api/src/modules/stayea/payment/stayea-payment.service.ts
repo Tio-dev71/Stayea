@@ -9,6 +9,7 @@ import {
   Optional,
   UnauthorizedException,
 } from "@nestjs/common"
+import { EventEmitter2 } from "@nestjs/event-emitter"
 import {
   partnerOrdersTable,
   partnerPayoutRequestsTable,
@@ -44,7 +45,8 @@ export class StayeaPaymentService {
 
   constructor(
     @Inject(DB_TOKEN) private readonly db: DrizzleDb,
-    @Optional() private readonly notificationService?: StayeaNotificationService
+    @Optional() private readonly notificationService?: StayeaNotificationService,
+    @Optional() private readonly eventEmitter?: EventEmitter2
   ) {}
 
   /**
@@ -230,6 +232,14 @@ export class StayeaPaymentService {
         message: "Giao dịch đối soát đã được xử lý trước đó.",
       })
     }
+
+    this.eventEmitter?.emit("stayea.payment.updated", {
+      transactionId: updated.id,
+      bookingId: updated.bookingId,
+      userId: updated.userId,
+      status: updated.status,
+      reconciliationResolved: true,
+    })
 
     return {
       success: true,
@@ -758,6 +768,22 @@ export class StayeaPaymentService {
     if (result.success && !result.replayed && result.booking) {
       this.dispatchNotifications(result.booking, "SePay VietQR").catch((err) => {
         this.logger.warn(`Failed to dispatch booking notification: ${err.message}`)
+      })
+      this.eventEmitter?.emit("stayea.payment.updated", {
+        bookingId: result.booking.id,
+        bookingCode: result.booking.bookingCode,
+        userId: result.booking.userId,
+        status: result.booking.status,
+        paymentStatus: result.booking.paymentStatus,
+        gateway: "sepay_vietqr",
+      })
+    } else if (!result.success && !result.replayed) {
+      this.eventEmitter?.emit("stayea.payment.updated", {
+        bookingId: booking.id,
+        bookingCode: booking.bookingCode,
+        userId: booking.userId,
+        reconciliationRequired: true,
+        gateway: "sepay_vietqr",
       })
     }
 

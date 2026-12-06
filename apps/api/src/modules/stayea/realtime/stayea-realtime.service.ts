@@ -1,6 +1,13 @@
-import { Injectable, Logger } from "@nestjs/common"
+import { createClient } from "@keyv/redis"
+import { Injectable, Logger, Optional } from "@nestjs/common"
+import type { OnModuleDestroy, OnModuleInit } from "@nestjs/common"
+import { ConfigService } from "@nestjs/config"
 import { OnEvent } from "@nestjs/event-emitter"
 import { Observable, Subject, interval, map, merge, filter } from "rxjs"
+
+import type { Env } from "@/app/config/env.schema"
+
+const REDIS_PUBSUB_CHANNEL = "stayea:realtime:events"
 
 export interface StayeaRealtimeMessage {
   type: string
@@ -9,28 +16,110 @@ export interface StayeaRealtimeMessage {
   timestamp: number
 }
 
+interface RedisPubSubClient {
+  isReady: boolean
+  isOpen: boolean
+  publish(channel: string, message: string): Promise<unknown>
+  quit(): Promise<unknown>
+}
+
 @Injectable()
-export class StayeaRealtimeService {
+export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StayeaRealtimeService.name)
   private readonly eventBus$ = new Subject<StayeaRealtimeMessage>()
+  private pubClient: RedisPubSubClient | null = null
+  private subClient: RedisPubSubClient | null = null
+
+  constructor(@Optional() private readonly configService?: ConfigService<Env, true>) {}
+
+  async onModuleInit() {
+    const nodeEnv = this.configService?.get("NODE_ENV", { infer: true }) || process.env["NODE_ENV"]
+    const redisUrl =
+      this.configService?.get("REDIS_URL", { infer: true }) || process.env["REDIS_URL"]
+    if (nodeEnv === "test" || !redisUrl) {
+      return
+    }
+
+    try {
+      const pub = createClient({
+        url: redisUrl,
+        socket: { reconnectStrategy: (retries) => Math.min(retries * 250, 5000) },
+      })
+      const sub = createClient({
+        url: redisUrl,
+        socket: { reconnectStrategy: (retries) => Math.min(retries * 250, 5000) },
+      })
+
+      pub.on("error", (err) => {
+        this.logger.warn(`[Realtime Redis Pub] ${err instanceof Error ? err.message : String(err)}`)
+      })
+      sub.on("error", (err) => {
+        this.logger.warn(`[Realtime Redis Sub] ${err instanceof Error ? err.message : String(err)}`)
+      })
+
+      await Promise.all([pub.connect(), sub.connect()])
+      await sub.subscribe(REDIS_PUBSUB_CHANNEL, (raw) => {
+        try {
+          const parsed = JSON.parse(raw) as StayeaRealtimeMessage
+          if (parsed && typeof parsed.type === "string" && typeof parsed.channel === "string") {
+            this.eventBus$.next(parsed)
+          }
+        } catch {
+          // ignore malformed pub/sub message
+        }
+      })
+
+      this.pubClient = pub
+      this.subClient = sub
+      this.logger.log("Stayea realtime cross-worker Redis Pub/Sub active")
+    } catch (err) {
+      this.logger.warn(
+        `Redis Pub/Sub unavailable; falling back to local in-memory realtime bus: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    }
+  }
+
+  async onModuleDestroy() {
+    this.eventBus$.complete()
+    const sub = this.subClient
+    const pub = this.pubClient
+    this.subClient = null
+    this.pubClient = null
+    await Promise.allSettled([
+      sub?.isOpen ? sub.quit() : Promise.resolve(),
+      pub?.isOpen ? pub.quit() : Promise.resolve(),
+    ])
+  }
 
   /**
-   * Get an observable SSE stream for a specific channel (e.g. 'partner:uuid', 'admin', 'user:uuid', or 'global')
+   * Get an observable SSE stream for a specific channel
+   * (e.g. 'partner:ptn_xxx', 'admin', 'user:usr_yyy', 'public:service:svc_zzz', or 'global')
    */
   getChannelStream(targetChannel: string): Observable<{ data: string }> {
-    const channelLower = (targetChannel || "global").toLowerCase().trim()
+    const channelTrimmed = (targetChannel || "global").trim()
+    const channelLower = channelTrimmed.toLowerCase()
 
-    // 1. Strict channel filtering (never leak private partner/user/admin messages to global)
+    // 1. Strict channel filtering (never leak private partner/user/admin messages to global or public channels)
     const events$ = this.eventBus$.pipe(
       filter((msg) => {
-        const msgChannel = (msg.channel || "").toLowerCase().trim()
+        const msgChannel = (msg.channel || "").trim()
+        const msgChannelLower = msgChannel.toLowerCase()
         if (channelLower === "global") {
-          return msgChannel === "global"
+          return msgChannelLower === "global"
+        }
+        if (channelLower.startsWith("public:service:")) {
+          return msgChannel === channelTrimmed
         }
         if (channelLower === "admin") {
-          return msgChannel === "admin" || msgChannel.startsWith("admin:") || msgChannel === "global"
+          return (
+            msgChannelLower === "admin" ||
+            msgChannelLower.startsWith("admin:") ||
+            msgChannelLower === "global"
+          )
         }
-        return msgChannel === channelLower || msgChannel === "global"
+        return msgChannel === channelTrimmed || msgChannelLower === "global"
       }),
       map((msg) => ({
         data: JSON.stringify({
@@ -47,7 +136,7 @@ export class StayeaRealtimeService {
       map(() => ({
         data: JSON.stringify({
           event: "ping",
-          channel: channelLower,
+          channel: channelTrimmed,
           payload: { alive: true },
           timestamp: Date.now(),
         }),
@@ -58,16 +147,27 @@ export class StayeaRealtimeService {
   }
 
   /**
-   * Broadcast message to a specific channel
+   * Broadcast message to a specific channel across all PM2 cluster workers via Redis Pub/Sub
    */
   broadcast(channel: string, event: string, data: any) {
     const payload: StayeaRealtimeMessage = {
       type: event,
-      channel: channel || "global",
+      channel: (channel || "global").trim(),
       data,
       timestamp: Date.now(),
     }
-    this.logger.debug(`[Realtime Broadcast] Channel: ${channel} | Event: ${event}`)
+    this.logger.debug(`[Realtime Broadcast] Channel: ${payload.channel} | Event: ${event}`)
+
+    if (this.pubClient?.isReady) {
+      this.pubClient.publish(REDIS_PUBSUB_CHANNEL, JSON.stringify(payload)).catch((err) => {
+        this.logger.warn(
+          `Redis publish failed, delivering locally: ${err instanceof Error ? err.message : String(err)}`
+        )
+        this.eventBus$.next(payload)
+      })
+      return
+    }
+
     this.eventBus$.next(payload)
   }
 
@@ -77,15 +177,18 @@ export class StayeaRealtimeService {
 
   @OnEvent("stayea.booking.created")
   handleBookingCreated(payload: any) {
-    // Notify admin
     this.broadcast("admin", "booking:created", payload)
-    // Notify guest
     if (payload?.userId) {
       this.broadcast(`user:${payload.userId}`, "booking:created", payload)
     }
-    // Notify targeted partner if assigned
     if (payload?.partnerId) {
       this.broadcast(`partner:${payload.partnerId}`, "partner:order:created", payload)
+    }
+    if (payload?.serviceId) {
+      this.broadcast(`public:service:${payload.serviceId}`, "availability:changed", {
+        serviceId: payload.serviceId,
+        reason: "booking_created",
+      })
     }
   }
 
@@ -97,6 +200,67 @@ export class StayeaRealtimeService {
     }
     if (payload?.partnerId) {
       this.broadcast(`partner:${payload.partnerId}`, "booking:updated", payload)
+    }
+  }
+
+  @OnEvent("stayea.payment.updated")
+  handlePaymentUpdated(payload: any) {
+    this.broadcast("admin", "payment:updated", payload)
+    if (payload?.userId) {
+      this.broadcast(`user:${payload.userId}`, "payment:updated", payload)
+      this.broadcast(`user:${payload.userId}`, "booking:updated", payload)
+    }
+    if (payload?.partnerId) {
+      this.broadcast(`partner:${payload.partnerId}`, "partner:order:updated", payload)
+    }
+  }
+
+  @OnEvent("stayea.partner.updated")
+  handlePartnerUpdated(payload: any) {
+    this.broadcast("admin", "partner:updated", payload)
+    if (payload?.partnerId) {
+      this.broadcast(`partner:${payload.partnerId}`, "partner:updated", payload)
+    }
+  }
+
+  @OnEvent("stayea.service.updated")
+  handleServiceUpdated(payload: any) {
+    this.broadcast("admin", "service:updated", payload)
+    if (payload?.partnerId) {
+      this.broadcast(`partner:${payload.partnerId}`, "service:updated", payload)
+    }
+    if (payload?.serviceId) {
+      this.broadcast(`public:service:${payload.serviceId}`, "availability:changed", {
+        serviceId: payload.serviceId,
+        reason: "service_updated",
+      })
+    }
+  }
+
+  @OnEvent("stayea.fleet.updated")
+  handleFleetUpdated(payload: any) {
+    this.broadcast("admin", "fleet:updated", payload)
+    if (payload?.partnerId) {
+      this.broadcast(`partner:${payload.partnerId}`, "fleet:updated", payload)
+    }
+    if (payload?.serviceId) {
+      this.broadcast(`public:service:${payload.serviceId}`, "availability:changed", {
+        serviceId: payload.serviceId,
+        reason: "fleet_updated",
+      })
+    }
+  }
+
+  @OnEvent("stayea.inventory.updated")
+  handleInventoryUpdated(payload: any) {
+    if (payload?.partnerId) {
+      this.broadcast(`partner:${payload.partnerId}`, "inventory:updated", payload)
+    }
+    if (payload?.serviceId) {
+      this.broadcast(`public:service:${payload.serviceId}`, "availability:changed", {
+        serviceId: payload.serviceId,
+        reason: "inventory_updated",
+      })
     }
   }
 
@@ -165,7 +329,6 @@ export class StayeaRealtimeService {
     } else if (payload?.recipientType === "admin") {
       this.broadcast("admin", "notification:new", payload)
     } else {
-      // Broadcast to all
       this.broadcast("global", "notification:new", payload)
     }
   }

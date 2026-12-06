@@ -25,12 +25,14 @@ export function PartnerFleet({
   partnerId,
   services,
   orders,
+  fleetRevision = 0,
   refresh,
   onFleetChange,
 }: {
   partnerId: string
   services: PartnerServiceData[]
   orders: PartnerOrderData[]
+  fleetRevision?: number
   refresh: () => void
   onFleetChange?: () => void
 }) {
@@ -60,6 +62,7 @@ export function PartnerFleet({
         key={id}
         id={id}
         orders={orders.filter((o) => o.serviceId === id)}
+        fleetRevision={fleetRevision}
         refresh={refresh}
         onFleetChange={onFleetChange}
       />
@@ -71,12 +74,14 @@ function FleetRegister({
   partnerId,
   id,
   orders,
+  fleetRevision = 0,
   refresh,
   onFleetChange,
 }: {
   partnerId: string
   id: string
   orders: PartnerOrderData[]
+  fleetRevision?: number
   refresh: () => void
   onFleetChange?: () => void
 }) {
@@ -100,7 +105,7 @@ function FleetRegister({
     return () => {
       active = false
     }
-  }, [path, revision, partnerId])
+  }, [path, revision, fleetRevision, partnerId])
 
   async function submitVehicle(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()

@@ -1,6 +1,8 @@
 "use client"
 
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
+import { useStayeaRealtime } from "@/lib/stayea-realtime"
+import { getUser } from "@/lib/token"
 import * as React from "react"
 import { toast } from "sonner"
 import Image from "next/image"
@@ -390,6 +392,30 @@ export function ServiceDetailPage({
   const waitingForSupply = supplyBooking && liveAmount === undefined
   const subtotal = liveAmount ?? adjustedUnitPrice * unitsCount
   const totalAmount = subtotal
+
+  // Zero-F5 Realtime: auto-refresh availability when partner updates inventory or Admin verifies fleet/service
+  const currentUserId = React.useMemo(() => {
+    const u = getUser() as { id?: string } | null
+    return u?.id || null
+  }, [])
+  useStayeaRealtime(
+    supplyBooking && activeItem.id ? `public:service:${activeItem.id}` : null,
+    {
+      "availability:changed": () => setQuoteRevision((v) => v + 1),
+    },
+    { onSync: () => setQuoteRevision((v) => v + 1) }
+  )
+  const [sepayPaidLive, setSepayPaidLive] = React.useState(false)
+  useStayeaRealtime(
+    currentUserId ? `user:${currentUserId}` : null,
+    {
+      "payment:updated": (data) => {
+        if (data?.paymentStatus === "paid") {
+          setSepayPaidLive(true)
+        }
+      },
+    }
+  )
 
   const [voucherCodeInput, setVoucherCodeInput] = React.useState("")
   const [referralCodeInput, setReferralCodeInput] = React.useState("")
@@ -831,7 +857,15 @@ export function ServiceDetailPage({
                             {formatCurrency(variantPrice)}
                           </div>
                           <div className="text-[10px] text-slate-400">
-                            {type === "stay" ? "/ đêm" : type === "experience" ? "/ khách" : "/ gói"}
+                            {type === "stay"
+                              ? "/ đêm"
+                              : type === "experience"
+                                ? "/ khách"
+                                : type === "transport"
+                                  ? byTrip
+                                    ? "/ chuyến"
+                                    : "/ ngày"
+                                  : "/ gói"}
                           </div>
                         </div>
                       </div>
@@ -977,7 +1011,15 @@ export function ServiceDetailPage({
                       {formatCurrency(adjustedUnitPrice)}
                     </span>
                     <span className="text-xs text-slate-500 font-normal ml-1">
-                      {type === "stay" ? "/ đêm" : type === "experience" ? "/ người" : "/ trọn gói"}
+                      {type === "stay"
+                        ? "/ đêm"
+                        : type === "experience"
+                          ? "/ người"
+                          : type === "transport"
+                            ? byTrip
+                              ? "/ chuyến"
+                              : "/ ngày"
+                            : "/ trọn gói"}
                     </span>
                   </div>
                   {activeItem.originalPrice ? <span className="text-xs line-through text-slate-400">{formatCurrency(Number(activeItem.originalPrice))}</span> : null}
@@ -989,7 +1031,13 @@ export function ServiceDetailPage({
               <div className="space-y-3">
                 <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
                   <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">
-                    {type === "stay" ? "Lịch nhận & trả phòng" : "Ngày tham gia"}
+                    {type === "stay"
+                      ? "Lịch nhận & trả phòng"
+                      : type === "transport"
+                        ? byTrip
+                          ? "Ngày đón xe"
+                          : "Lịch nhận & trả xe"
+                        : "Ngày tham gia"}
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
@@ -1021,10 +1069,10 @@ export function ServiceDetailPage({
                   <div>
                     <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1">
                       <Users className="w-3.5 h-3.5 text-slate-600" />
-                      <span>Người lớn</span>
+                      <span>{type === "transport" ? "Số người đi" : "Người lớn"}</span>
                     </div>
                     <div className="text-xs text-slate-800 font-semibold mt-0.5">
-                      {adultCount} khách (từ 12 tuổi)
+                      {type === "transport" ? `${adultCount} người` : `${adultCount} khách (từ 12 tuổi)`}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1122,7 +1170,9 @@ export function ServiceDetailPage({
               <div className="space-y-2 pt-2 border-t border-slate-100 text-xs">
                 <div className="flex justify-between text-slate-600">
                   <span>
-                    {supplyBooking ? "Giá theo lịch đã chọn" : formatCurrency(adjustedUnitPrice) + " × " + unitsCount}
+                    {supplyBooking
+                      ? `Giá theo lịch đã chọn (${unitsCount} ${type === "stay" ? "đêm" : byTrip ? "chuyến" : "ngày"})`
+                      : formatCurrency(adjustedUnitPrice) + " × " + unitsCount}
                   </span>
                   <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
                 </div>
@@ -1447,7 +1497,11 @@ export function ServiceDetailPage({
                   )}
                 </div>
 
-                {confirmedAmount === 0 ? <p>Đơn đã được thanh toán đầy đủ bằng ưu đãi.</p> : paymentMethod === "checkin" ? (
+                {sepayPaidLive ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold">
+                    ✓ Đã nhận thanh toán chuyển khoản SePay thành công! Đơn đặt của bạn đã được tự động xác nhận và chuyển tới đối tác.
+                  </div>
+                ) : confirmedAmount === 0 ? <p>Đơn đã được thanh toán đầy đủ bằng ưu đãi.</p> : paymentMethod === "checkin" ? (
                   <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200 text-left space-y-3">
                     <div className="flex items-center gap-2.5 text-xs text-amber-950 font-bold px-1">
                       <div className="w-8 h-8 rounded-xl bg-amber-100 flex items-center justify-center text-amber-800 shrink-0">

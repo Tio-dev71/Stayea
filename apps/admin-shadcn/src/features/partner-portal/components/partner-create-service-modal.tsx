@@ -329,7 +329,12 @@ export function PartnerCreateServiceModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEditing ? "Chỉnh sửa dịch vụ" : "Tạo dịch vụ mới"}
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+    >
       <div className="relative w-full max-w-3xl bg-white border border-slate-200 rounded-3xl shadow-2xl p-5 sm:p-7 text-slate-800 my-6 max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center justify-between pb-4 border-b border-slate-100">
@@ -605,8 +610,8 @@ export function PartnerCreateServiceModal({
                         </div>
                       )}
 
-                      {/* Overlay Actions on Hover */}
-                      <div className="absolute inset-0 bg-slate-900/60 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 p-1 backdrop-blur-2xs">
+                      {/* Overlay Actions (visible on touch, hover, and keyboard focus) */}
+                      <div className="absolute inset-0 bg-slate-900/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 p-1 backdrop-blur-2xs">
                         {!isCover && (
                           <button
                             type="button"

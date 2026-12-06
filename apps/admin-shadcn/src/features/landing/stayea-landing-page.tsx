@@ -1,62 +1,12 @@
 "use client"
 
 import * as React from "react"
+import dynamic from "next/dynamic"
 import { StayeaHeader } from "./components/stayea-header"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import { StayeaHero } from "./components/stayea-hero"
-import { AboutHero } from "./components/about-hero"
-import { AboutStory } from "./components/about-story"
-import { AboutPrinciples } from "./components/about-principles"
-import { AboutTeam } from "./components/about-team"
-import { AboutConversion } from "./components/about-conversion"
-import { HostHero } from "./components/host-hero"
-import { HostBenefits } from "./components/host-benefits"
-import { HostProcess } from "./components/host-process"
-import { HostPartnershipAndForm } from "./components/host-partnership-and-form"
-import { HostFaq } from "./components/host-faq"
-import { PartnerHero } from "./components/partner-hero"
-import { PartnerBenefits } from "./components/partner-benefits"
-import { PartnerCategories } from "./components/partner-categories"
-import { PartnerProcess } from "./components/partner-process"
-import { PartnerTransparencyAndForm } from "./components/partner-transparency-and-form"
-import { StayListingPage } from "./components/stay-listing-page"
-import { ExperienceListingPage } from "./components/experience-listing-page"
-import { PackageListingPage } from "./components/package-listing-page"
-import { PhuQuocListingPage } from "./components/phu-quoc-listing-page"
-import { TransportListingPage } from "./components/transport-listing-page"
-import { DealsListingPage } from "./components/deals-listing-page"
-import { AuthPage } from "./components/auth-page"
-import { ProfilePage } from "./components/profile-page"
-import { BookingsPage } from "./components/bookings-page"
-import { NewBookingPage } from "./components/new-booking-page"
-import { MyPlansPage } from "./components/my-plans-page"
-import { FavoritesPage } from "./components/favorites-page"
-import { MyReviewsPage } from "./components/my-reviews-page"
-import { AccountInfoPage } from "./components/account-info-page"
-import { PaymentMethodsPage } from "./components/payment-methods-page"
-import { AddPaymentMethodPage } from "./components/add-payment-method-page"
-import { MyDealsPage } from "./components/my-deals-page"
-import { StayeaClubPage } from "./components/stayea-club-page"
-import { StayeaClubClaimedPage } from "./components/stayea-club-claimed-page"
-import { StayeaFlightBookingPage } from "./components/stayea-flight-booking-page"
-import { StayeaSettingsPage } from "./components/stayea-settings-page"
-import { ServiceDetailPage } from "./components/service-detail-page"
 import type { ServiceType } from "./components/service-detail-page"
-import { StayeaAdminDashboardPage } from "@/features/admin-dashboard"
-import { StayeaAdminBookingsPage } from "@/features/admin-bookings"
-import { StayeaAdminPropertiesPage } from "@/features/admin-properties"
-import { StayeaAdminCustomersPage } from "@/features/admin-customers"
-import { StayeaAdminHostsPage } from "@/features/admin-hosts"
-import { StayeaAdminExperiencesPage } from "@/features/admin-experiences"
-import { StayeaAdminDealsPage } from "@/features/admin-deals"
 import type { DealModalTab } from "@/features/admin-deals"
-import { StayeaAdminRevenuePage } from "@/features/admin-revenue"
-import { StayeaAdminReviewsPage } from "@/features/admin-reviews"
-import { StayeaAdminMessagesPage } from "@/features/admin-messages"
-import { StayeaAdminMarketingPage } from "@/features/admin-marketing"
-import { StayeaAdminReportsPage } from "@/features/admin-reports"
-import { StayeaAdminSettingsPage } from "@/features/admin-settings"
-import { PartnerPortalPage } from "@/features/partner-portal"
 import { AiConciergeWidget } from "@/features/ai-concierge"
 import { PageTransition } from "@/components/animations/page-transition"
 import { AccommodationSection } from "./components/accommodation-section"
@@ -65,8 +15,72 @@ import { ExploreSection } from "./components/explore-section"
 import { TransportationSection } from "./components/transportation-section"
 import { PromosAndPartnersSection } from "./components/promos-and-partners-section"
 import { StayeaFooter } from "./components/stayea-footer"
-import { AdminLoginPage } from "@/features/auth/components/admin-login-page"
 import { getUser, clearAllAuth } from "@/lib/token"
+
+const PageChunkLoader = () => (
+  <div className="min-h-[60vh] flex items-center justify-center bg-white">
+    <div className="flex flex-col items-center gap-3">
+      <div className="w-8 h-8 rounded-full border-2 border-emerald-600 border-t-transparent animate-spin" />
+      <p className="text-xs font-medium text-slate-500">Đang tải nội dung…</p>
+    </div>
+  </div>
+)
+
+// Secondary public/account pages — code-split on demand
+const AboutHero = dynamic(() => import("./components/about-hero").then((m) => m.AboutHero))
+const AboutStory = dynamic(() => import("./components/about-story").then((m) => m.AboutStory))
+const AboutPrinciples = dynamic(() => import("./components/about-principles").then((m) => m.AboutPrinciples))
+const AboutTeam = dynamic(() => import("./components/about-team").then((m) => m.AboutTeam))
+const AboutConversion = dynamic(() => import("./components/about-conversion").then((m) => m.AboutConversion))
+const HostHero = dynamic(() => import("./components/host-hero").then((m) => m.HostHero))
+const HostBenefits = dynamic(() => import("./components/host-benefits").then((m) => m.HostBenefits))
+const HostProcess = dynamic(() => import("./components/host-process").then((m) => m.HostProcess))
+const HostPartnershipAndForm = dynamic(() => import("./components/host-partnership-and-form").then((m) => m.HostPartnershipAndForm))
+const HostFaq = dynamic(() => import("./components/host-faq").then((m) => m.HostFaq))
+const PartnerHero = dynamic(() => import("./components/partner-hero").then((m) => m.PartnerHero))
+const PartnerBenefits = dynamic(() => import("./components/partner-benefits").then((m) => m.PartnerBenefits))
+const PartnerCategories = dynamic(() => import("./components/partner-categories").then((m) => m.PartnerCategories))
+const PartnerProcess = dynamic(() => import("./components/partner-process").then((m) => m.PartnerProcess))
+const PartnerTransparencyAndForm = dynamic(() => import("./components/partner-transparency-and-form").then((m) => m.PartnerTransparencyAndForm))
+const StayListingPage = dynamic(() => import("./components/stay-listing-page").then((m) => m.StayListingPage), { loading: PageChunkLoader })
+const ExperienceListingPage = dynamic(() => import("./components/experience-listing-page").then((m) => m.ExperienceListingPage), { loading: PageChunkLoader })
+const PackageListingPage = dynamic(() => import("./components/package-listing-page").then((m) => m.PackageListingPage), { loading: PageChunkLoader })
+const PhuQuocListingPage = dynamic(() => import("./components/phu-quoc-listing-page").then((m) => m.PhuQuocListingPage), { loading: PageChunkLoader })
+const TransportListingPage = dynamic(() => import("./components/transport-listing-page").then((m) => m.TransportListingPage), { loading: PageChunkLoader })
+const DealsListingPage = dynamic(() => import("./components/deals-listing-page").then((m) => m.DealsListingPage), { loading: PageChunkLoader })
+const AuthPage = dynamic(() => import("./components/auth-page").then((m) => m.AuthPage), { loading: PageChunkLoader })
+const ProfilePage = dynamic(() => import("./components/profile-page").then((m) => m.ProfilePage), { loading: PageChunkLoader })
+const BookingsPage = dynamic(() => import("./components/bookings-page").then((m) => m.BookingsPage), { loading: PageChunkLoader })
+const NewBookingPage = dynamic(() => import("./components/new-booking-page").then((m) => m.NewBookingPage), { loading: PageChunkLoader })
+const MyPlansPage = dynamic(() => import("./components/my-plans-page").then((m) => m.MyPlansPage), { loading: PageChunkLoader })
+const FavoritesPage = dynamic(() => import("./components/favorites-page").then((m) => m.FavoritesPage), { loading: PageChunkLoader })
+const MyReviewsPage = dynamic(() => import("./components/my-reviews-page").then((m) => m.MyReviewsPage), { loading: PageChunkLoader })
+const AccountInfoPage = dynamic(() => import("./components/account-info-page").then((m) => m.AccountInfoPage), { loading: PageChunkLoader })
+const PaymentMethodsPage = dynamic(() => import("./components/payment-methods-page").then((m) => m.PaymentMethodsPage), { loading: PageChunkLoader })
+const AddPaymentMethodPage = dynamic(() => import("./components/add-payment-method-page").then((m) => m.AddPaymentMethodPage), { loading: PageChunkLoader })
+const MyDealsPage = dynamic(() => import("./components/my-deals-page").then((m) => m.MyDealsPage), { loading: PageChunkLoader })
+const StayeaClubPage = dynamic(() => import("./components/stayea-club-page").then((m) => m.StayeaClubPage), { loading: PageChunkLoader })
+const StayeaClubClaimedPage = dynamic(() => import("./components/stayea-club-claimed-page").then((m) => m.StayeaClubClaimedPage), { loading: PageChunkLoader })
+const StayeaFlightBookingPage = dynamic(() => import("./components/stayea-flight-booking-page").then((m) => m.StayeaFlightBookingPage), { loading: PageChunkLoader })
+const StayeaSettingsPage = dynamic(() => import("./components/stayea-settings-page").then((m) => m.StayeaSettingsPage), { loading: PageChunkLoader })
+const ServiceDetailPage = dynamic(() => import("./components/service-detail-page").then((m) => m.ServiceDetailPage), { loading: PageChunkLoader })
+
+// Admin Portal & Partner Hub — isolated chunks never downloaded by public visitors
+const StayeaAdminDashboardPage = dynamic(() => import("@/features/admin-dashboard").then((m) => m.StayeaAdminDashboardPage), { loading: PageChunkLoader })
+const StayeaAdminBookingsPage = dynamic(() => import("@/features/admin-bookings").then((m) => m.StayeaAdminBookingsPage), { loading: PageChunkLoader })
+const StayeaAdminPropertiesPage = dynamic(() => import("@/features/admin-properties").then((m) => m.StayeaAdminPropertiesPage), { loading: PageChunkLoader })
+const StayeaAdminCustomersPage = dynamic(() => import("@/features/admin-customers").then((m) => m.StayeaAdminCustomersPage), { loading: PageChunkLoader })
+const StayeaAdminHostsPage = dynamic(() => import("@/features/admin-hosts").then((m) => m.StayeaAdminHostsPage), { loading: PageChunkLoader })
+const StayeaAdminExperiencesPage = dynamic(() => import("@/features/admin-experiences").then((m) => m.StayeaAdminExperiencesPage), { loading: PageChunkLoader })
+const StayeaAdminDealsPage = dynamic(() => import("@/features/admin-deals").then((m) => m.StayeaAdminDealsPage), { loading: PageChunkLoader })
+const StayeaAdminRevenuePage = dynamic(() => import("@/features/admin-revenue").then((m) => m.StayeaAdminRevenuePage), { loading: PageChunkLoader })
+const StayeaAdminReviewsPage = dynamic(() => import("@/features/admin-reviews").then((m) => m.StayeaAdminReviewsPage), { loading: PageChunkLoader })
+const StayeaAdminMessagesPage = dynamic(() => import("@/features/admin-messages").then((m) => m.StayeaAdminMessagesPage), { loading: PageChunkLoader })
+const StayeaAdminMarketingPage = dynamic(() => import("@/features/admin-marketing").then((m) => m.StayeaAdminMarketingPage), { loading: PageChunkLoader })
+const StayeaAdminReportsPage = dynamic(() => import("@/features/admin-reports").then((m) => m.StayeaAdminReportsPage), { loading: PageChunkLoader })
+const StayeaAdminSettingsPage = dynamic(() => import("@/features/admin-settings").then((m) => m.StayeaAdminSettingsPage), { loading: PageChunkLoader })
+const PartnerPortalPage = dynamic(() => import("@/features/partner-portal").then((m) => m.PartnerPortalPage), { loading: PageChunkLoader })
+const AdminLoginPage = dynamic(() => import("@/features/auth/components/admin-login-page").then((m) => m.AdminLoginPage), { loading: PageChunkLoader })
 
 export type StayeaPageType =
     | "about" | "account-info" | "add-payment" | "admin" | "admin-bookings" | "admin-customers"

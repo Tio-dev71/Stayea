@@ -30,10 +30,26 @@ interface BookingsPageProps {
 }
 
 export function BookingsPage({ onNavigate }: BookingsPageProps) {
-  // 1. State
+  // 1. State (synced with URL query param ?tab=...)
   const [activeFilterTab, setActiveFilterTab] = React.useState<
     "all" | "stay" | "experience" | "transport" | "cancelled"
-  >("all")
+  >(() => {
+    if (typeof window !== "undefined") {
+      const tab = new URLSearchParams(window.location.search).get("tab")
+      if (tab === "stay" || tab === "experience" || tab === "transport" || tab === "cancelled") {
+        return tab
+      }
+    }
+    return "all"
+  })
+
+  React.useEffect(() => {
+    if (typeof window === "undefined") return
+    const url = new URL(window.location.href)
+    if (activeFilterTab === "all") url.searchParams.delete("tab")
+    else url.searchParams.set("tab", activeFilterTab)
+    window.history.replaceState({}, "", url.toString())
+  }, [activeFilterTab])
   const [currentPage, setCurrentPage] = React.useState<number>(1)
   const [liveBookings, setLiveBookings] = React.useState<ServiceBookingItem[]>([])
   const [customerName, setCustomerName] = React.useState<string>("Quý khách")
@@ -490,12 +506,18 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
 
       {/* MODAL 2: E-Voucher / Ticket Modal */}
       {voucherModalItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`E-Voucher ${voucherModalItem.code}`}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs"
+        >
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl animate-in zoom-in-95 duration-150 text-center">
             <div className="flex justify-between items-center pb-2">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">E-Voucher STAYEA</span>
               <button
                 type="button"
+                aria-label="Đóng E-Voucher"
                 onClick={() => setVoucherModalItem(null)}
                 className="p-1 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
               >
@@ -512,6 +534,8 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
                 <img
                   src={voucherQrDataUrl}
                   alt={`E-Voucher QR ${voucherModalItem.code}`}
+                  width={160}
+                  height={160}
                   className="w-40 h-40 rounded-xl bg-white p-2 border border-slate-200 shadow-xs"
                 />
               ) : (
@@ -531,10 +555,22 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
             <button
               type="button"
               onClick={() => {
+                const esc = (s: string) =>
+                  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
+                const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>STAYEA E-Voucher ${esc(voucherModalItem.code)}</title></head><body style="font-family:system-ui,sans-serif;max-width:520px;margin:32px auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;"><div style="background:#0c3b40;color:#fff;padding:18px;border-radius:12px;text-align:center;"><h1 style="margin:0;font-size:18px;letter-spacing:2px;">STAYEA E-VOUCHER</h1><div style="margin-top:6px;font-family:monospace;font-size:20px;font-weight:700;">${esc(voucherModalItem.code)}</div></div><h2 style="font-size:16px;margin:18px 0 6px;">${esc(voucherModalItem.title)}</h2><p style="color:#475569;font-size:13px;margin:0 0 14px;">${esc(voucherModalItem.detailInfo)}</p>${voucherQrDataUrl ? `<div style="text-align:center;margin:16px 0;"><img src="${voucherQrDataUrl}" alt="QR" width="180" height="180"/></div>` : ""}<table style="width:100%;font-size:13px;border-collapse:collapse;"><tr><td style="padding:6px 0;color:#64748b;">Khách hàng</td><td style="text-align:right;font-weight:600;">${esc(customerName)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Thời gian</td><td style="text-align:right;font-weight:600;">${esc(voucherModalItem.dates)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Tổng tiền</td><td style="text-align:right;font-weight:700;color:#0c3b40;">${esc(voucherModalItem.price)}</td></tr></table><p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center;">Hotline STAYEA Concierge 24/7: 0921 724 444</p></body></html>`
+                const blob = new Blob([html], { type: "text/html;charset=utf-8" })
+                const url = URL.createObjectURL(blob)
+                const link = document.createElement("a")
+                link.href = url
+                link.download = `STAYEA-Voucher-${voucherModalItem.code}.html`
+                document.body.appendChild(link)
+                link.click()
+                document.body.removeChild(link)
+                setTimeout(() => URL.revokeObjectURL(url), 1000)
                 setVoucherModalItem(null)
-                showToast("Đã tải voucher điện tử về máy thành công!")
+                showToast("Đã tải E-Voucher về máy thành công!")
               }}
-              className="w-full py-2.5 rounded-xl bg-[#0A2239] hover:bg-[#071726] text-white text-xs font-semibold shadow-xs"
+              className="w-full py-2.5 rounded-xl bg-[#0A2239] hover:bg-[#071726] text-white text-xs font-semibold shadow-xs cursor-pointer"
             >
               Tải E-Voucher về máy
             </button>

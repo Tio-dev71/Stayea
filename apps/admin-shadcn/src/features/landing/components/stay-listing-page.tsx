@@ -43,11 +43,18 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
 
   const [activeCategoryTab, setActiveCategoryTab] = React.useState<string>(normalizedInit)
   const [accommodations, setAccommodations] = React.useState<readonly StayAccommodationItem[]>([])
+  const [isLoading, setIsLoading] = React.useState(true)
+  const [currentPage, setCurrentPage] = React.useState(1)
 
   React.useEffect(() => {
     let isMounted = true
+    setIsLoading(true)
     stayeaApi.getAccommodations().then((res: any) => {
-      if (!isMounted || !res) return
+      if (!isMounted) return
+      if (!res) {
+        setIsLoading(false)
+        return
+      }
       const rawList = Array.isArray(res) ? res : res.items || []
       if (rawList.length === 0) {
         setAccommodations([])
@@ -113,8 +120,12 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
         }
       })
       setAccommodations(mapped)
+      setIsLoading(false)
     }).catch(() => {
-      if (isMounted) setAccommodations([])
+      if (isMounted) {
+        setAccommodations([])
+        setIsLoading(false)
+      }
     })
     return () => {
       isMounted = false
@@ -135,15 +146,17 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
   // Handle Tab Switch
   const handleSelectTab = (tabId: string) => {
     setActiveCategoryTab(tabId)
+    setCurrentPage(1)
   }
 
   // Handle Filter Reset
   const handleResetFilters = () => {
     setFilters(INITIAL_FILTERS)
     setActiveCategoryTab("all")
+    setCurrentPage(1)
   }
 
-  // Filtered & Sorted items
+  // Filtered & Sorted items (apply ALL sidebar filters: price range, types, locations, amenities)
   const filteredItems = React.useMemo(() => {
     return accommodations.filter((item: StayAccommodationItem) => {
       // 1. Tab category filter
@@ -155,12 +168,34 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
       if (activeCategoryTab === "verified" && item.badge?.variant !== "verified") return false
       if (activeCategoryTab === "select" && item.badge?.variant !== "select") return false
 
-      // 2. Price filter
+      // 2. Price range filter (min & max)
+      if (filters.priceMin > 0 && item.pricePerNight < filters.priceMin) return false
       if (item.pricePerNight > filters.priceMax) return false
 
       // 3. Types filter
       if (filters.types.length > 0 && !filters.types.includes(item.categoryId)) {
         return false
+      }
+
+      // 4. Locations filter
+      if (filters.locations.length > 0) {
+        const hay = `${item.location || ""} ${item.area || ""}`.toLowerCase()
+        const matchedLoc = filters.locations.some((loc) =>
+          hay.includes(loc.toLowerCase().replaceAll("-", " ")) ||
+          hay.includes(loc.toLowerCase())
+        )
+        if (!matchedLoc) return false
+      }
+
+      // 5. Amenities filter
+      if (filters.amenities.length > 0) {
+        const amenityText = (item.amenities || [])
+          .map((a) => `${a.label} ${a.icon}`.toLowerCase())
+          .join(" ")
+        const matchedAmenity = filters.amenities.every((am) =>
+          amenityText.includes(am.toLowerCase().replaceAll("-", " "))
+        )
+        if (!matchedAmenity) return false
       }
 
       return true
@@ -177,6 +212,10 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
       }
     })
   }, [accommodations, activeCategoryTab, filters])
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedItems = filteredItems.slice((safePage - 1) * pageSize, safePage * pageSize)
 
   return (
     <div className="w-full bg-[#fbfcfd] min-h-screen">
@@ -323,13 +362,26 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
             </div>
 
             {/* Accommodation Cards (4 columns x 3 rows on large desktop) */}
-            {filteredItems.length === 0 ? (
+            {isLoading ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="rounded-2xl bg-white border border-slate-100 overflow-hidden animate-pulse">
+                    <div className="aspect-[4/3] bg-slate-200/70" />
+                    <div className="p-4 space-y-2.5">
+                      <div className="h-4 bg-slate-200/80 rounded w-3/4" />
+                      <div className="h-3 bg-slate-100 rounded w-1/2" />
+                      <div className="h-4 bg-slate-200/80 rounded w-1/3 mt-3" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : filteredItems.length === 0 ? (
               <div className="py-16 text-center bg-white rounded-2xl border border-slate-100 p-8 space-y-2">
                 <p className="text-slate-800 font-bold text-sm">
-                  Chưa có nơi lưu trú nào được đăng tải.
+                  Không tìm thấy nơi lưu trú phù hợp với bộ lọc hiện tại.
                 </p>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Bạn có thể tự đăng ký thêm biệt thự, căn hộ hoặc khách sạn mới từ Hub đối tác hoặc Quản trị hệ thống để bắt đầu trải nghiệm.
+                  Hãy thử mở rộng khoảng giá, bỏ bớt tiện ích hoặc chọn khu vực khác tại Phú Quốc.
                 </p>
                 <button
                   type="button"
@@ -341,15 +393,42 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
               </div>
             ) : viewMode === "grid" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                {filteredItems.slice(0, pageSize).map((item) => (
+                {paginatedItems.map((item) => (
                   <StayCard key={item.id} item={item} onSelect={() => handleViewDetail(item)} />
                 ))}
               </div>
             ) : (
               <div className="space-y-4">
-                {filteredItems.slice(0, pageSize).map((item) => (
+                {paginatedItems.map((item) => (
                   <StayCard key={item.id} item={item} isListView onSelect={() => handleViewDetail(item)} />
                 ))}
+              </div>
+            )}
+
+            {/* Pagination controls */}
+            {!isLoading && totalPages > 1 && (
+              <div className="flex items-center justify-between pt-4 border-t border-slate-200/80">
+                <span className="text-xs text-slate-500 tabular-nums">
+                  Trang {safePage} / {totalPages} ({filteredItems.length} chỗ nghỉ)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Trang sau
+                  </button>
+                </div>
               </div>
             )}
 

@@ -311,15 +311,31 @@ export function AdminOrderApprovalQueue({
                     <span className="px-2.5 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
                       Đã điều phối tới Đối tác
                     </span>
-                  ) : (
+                  ) : order.status === "partner_accepted" ? (
                     <span className="px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 text-xs font-semibold">
-                      {order.status}
+                      Đối tác đã nhận đơn
+                    </span>
+                  ) : order.status === "in_progress" ? (
+                    <span className="px-2.5 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200 text-xs font-semibold">
+                      Đang phục vụ khách
+                    </span>
+                  ) : order.status === "completed" ? (
+                    <span className="px-2.5 py-0.5 rounded-md bg-emerald-100 text-emerald-800 border border-emerald-300 text-xs font-semibold">
+                      Đã hoàn thành
+                    </span>
+                  ) : order.status === "cancelled" || order.status === "partner_rejected" ? (
+                    <span className="px-2.5 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-xs font-semibold">
+                      {order.status === "partner_rejected" ? "Đối tác từ chối" : "Đã hủy"}
+                    </span>
+                  ) : (
+                    <span className="px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-xs font-semibold">
+                      Đã duyệt
                     </span>
                   )}
                 </div>
 
                 {/* Amount breakdown */}
-                <div className="text-left sm:text-right">
+                <div className="text-left sm:text-right tabular-nums">
                   <div className="text-xs text-slate-500">Khách thanh toán:</div>
                   <div className="text-base font-bold text-slate-900">
                     {Number.parseInt(order.totalAmount).toLocaleString("vi-VN")} ₫

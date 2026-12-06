@@ -247,13 +247,11 @@ export class StayeaNotificationService {
         readAt: new Date(),
       }))
 
-      for (const row of inserts) {
-        try {
-          await this.db.insert(stayeaNotificationReadsTable).values(row)
-        } catch {
-          // Ignore unique duplicate conflicts
-        }
-      }
+      // Batch insert in one round-trip instead of N sequential INSERTs
+      await this.db
+        .insert(stayeaNotificationReadsTable)
+        .values(inserts)
+        .onConflictDoNothing()
     }
 
     return { success: true, count: unreadNotifs.length }

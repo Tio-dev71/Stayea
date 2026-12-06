@@ -391,7 +391,12 @@ export function ServiceDetailPage({
   const isCheckingSupply = supplyBooking && liveAmount === undefined && !supplyError
   const waitingForSupply = supplyBooking && liveAmount === undefined
   const subtotal = liveAmount ?? adjustedUnitPrice * unitsCount
-  const totalAmount = subtotal
+  const childSurchargePerUnit =
+    type === "transport"
+      ? 0
+      : childAges.reduce((sum, age) => sum + (age < 4 ? 0 : age <= 11 ? 250_000 : 550_000), 0)
+  const childSurchargeTotal = childSurchargePerUnit * (type === "stay" ? numberOfNights : 1)
+  const totalAmount = subtotal + childSurchargeTotal
 
   // Zero-F5 Realtime: auto-refresh availability when partner updates inventory or Admin verifies fleet/service
   const currentUserId = React.useMemo(() => {
@@ -1183,11 +1188,18 @@ export function ServiceDetailPage({
                       ? `Giá theo lịch đã chọn (${unitsCount} ${type === "stay" ? "đêm" : byTrip ? "chuyến" : "ngày"})`
                       : formatCurrency(adjustedUnitPrice) + " × " + unitsCount}
                   </span>
-                  <span className="font-semibold text-slate-800">{formatCurrency(subtotal)}</span>
+                  <span className="font-semibold text-slate-800 tabular-nums">{formatCurrency(subtotal)}</span>
                 </div>
 
                 {/* Itemized child surcharges */}
-
+                {childSurchargeTotal > 0 && (
+                  <div className="flex justify-between text-amber-800">
+                    <span>
+                      Phụ thu trẻ em ({childCount} bé{type === "stay" ? ` × ${numberOfNights} đêm` : ""})
+                    </span>
+                    <span className="font-semibold tabular-nums">+{formatCurrency(childSurchargeTotal)}</span>
+                  </div>
+                )}
 
                 <div className="flex justify-between items-baseline pt-3 border-t border-slate-200 text-slate-900">
                   <div>
@@ -1196,7 +1208,7 @@ export function ServiceDetailPage({
                       {type === "stay" ? `Gói: ${currentRatePlan.name.split("(")[0]}` : "Chưa trừ điểm tích lũy"}
                     </div>
                   </div>
-                  <span className="font-extrabold text-lg sm:text-xl text-[#0c3b40]">
+                  <span className="font-extrabold text-lg sm:text-xl text-[#0c3b40] tabular-nums">
                     {formatCurrency(totalAmount)}
                   </span>
                 </div>
@@ -1829,7 +1841,7 @@ export function ServiceDetailPage({
                             })
                           } else {
                             setAppliedReferral(null)
-                            alert(res?.message || "Mã giới thiệu không hợp lệ.")
+                            toast.error(res?.message || "Mã giới thiệu không hợp lệ.")
                           }
                         }}
                         className="px-3.5 py-2 rounded-xl border border-slate-300 text-slate-700 hover:bg-slate-50 text-xs font-bold transition-colors"

@@ -15,6 +15,7 @@ import { BookingDetailModal } from "./components/booking-detail-modal"
 import { type BookingRecord, type BookingKpiItem } from "./stayea-admin-bookings-mock-data"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
+import { LiveStatusPill } from "@/components/live-status-pill"
 import { exportToCsv } from "@/lib/export-csv"
 
 interface StayeaAdminBookingsPageProps {
@@ -181,20 +182,27 @@ export function StayeaAdminBookingsPage({
   }, [])
 
   // Realtime zero-F5 sync for Admin Bookings
-  useStayeaRealtime("admin", {
-    "booking:created": (data) => {
-      fetchBookings()
-      toast.info(`🔔 Đơn đặt mới: ${data?.bookingCode || ""}`, {
-        description: `${data?.title || "Dịch vụ"} • ${Number(data?.totalAmount || 0).toLocaleString("vi-VN")} VND`,
-      })
+  const realtimeStatus = useStayeaRealtime(
+    "admin",
+    {
+      "booking:created": (data) => {
+        fetchBookings()
+        toast.info(`🔔 Đơn đặt mới: ${data?.bookingCode || ""}`, {
+          description: `${data?.title || "Dịch vụ"} • ${Number(data?.totalAmount || 0).toLocaleString("vi-VN")} VND`,
+        })
+      },
+      "booking:updated": () => {
+        fetchBookings()
+      },
+      "payment:updated": () => {
+        fetchBookings()
+      },
+      "partner:order:updated": () => {
+        fetchBookings()
+      },
     },
-    "booking:updated": () => {
-      fetchBookings()
-    },
-    "partner:order:updated": () => {
-      fetchBookings()
-    },
-  })
+    { onSync: () => fetchBookings() }
+  )
 
   // Filtered Bookings
   const filteredBookings = useMemo(() => {
@@ -246,6 +254,7 @@ export function StayeaAdminBookingsPage({
     const confirmed = bookingsList.filter((b) => b.bookingStatus === "Đã xác nhận").length
     const active = bookingsList.filter((b) => b.bookingStatus === "Đang lưu trú").length
     const totalRevNum = bookingsList.reduce((acc, b) => {
+      if (b.bookingStatus === "Đã hủy") return acc
       const cleaned = b.totalAmount.replace(/[^\d]/g, "")
       return acc + (Number(cleaned) || 0)
     }, 0)
@@ -366,7 +375,7 @@ export function StayeaAdminBookingsPage({
         </div>
 
         {/* Scrollable Content Container */}
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
+        <main id="main-content" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
           <div className="max-w-[1600px] mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
             {/* Top Action & Greeting Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">
@@ -382,14 +391,16 @@ export function StayeaAdminBookingsPage({
                 </p>
               </div>
 
-              {/* Right Controls: Refresh, Date Filter & Create Booking Button */}
-              <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto">
+              {/* Right Controls: Live Status, Refresh, Date Filter & Create Booking Button */}
+              <div className="flex items-center gap-2.5 shrink-0 self-start sm:self-auto flex-wrap">
+                <LiveStatusPill status={realtimeStatus} />
                 <button
                   type="button"
                   onClick={fetchBookings}
                   disabled={isLoading}
+                  aria-label="Làm mới danh sách đơn đặt"
                   title="Làm mới dữ liệu từ máy chủ"
-                  className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 shadow-xs transition-all disabled:opacity-50"
+                  className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 shadow-xs transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${isLoading ? "animate-spin text-emerald-600" : ""}`} />
                 </button>

@@ -30,12 +30,17 @@ input[type="range"] {
     #e2e8f0 100%
   );
   border-radius: 9999px !important;
-  outline: none !important;
+  outline: none;
   border: none !important;
   box-shadow: none !important;
   cursor: pointer !important;
   padding: 0 !important;
   margin: 8px 0 !important;
+}
+
+input[type="range"]:focus-visible {
+  outline: 2px solid #0c3b40 !important;
+  outline-offset: 3px !important;
 }
 
 input[type="range"]::-webkit-slider-runnable-track {

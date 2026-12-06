@@ -1,6 +1,16 @@
-import { Body, Controller, Get, HttpCode, Post, Request } from '@nestjs/common'
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Post,
+  Request,
+  Res,
+} from '@nestjs/common'
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
+import type { Response } from 'express'
 
 import { AuthService } from '@/modules/auth/application/services/auth.service'
 import { LoginDto, LoginResponseDto } from '@/modules/auth/presentation/dtos/login.dto'
@@ -24,6 +34,53 @@ import { Public } from '@/shared-kernel/infrastructure/decorators/public.decorat
 
 import type { RoleType } from '@/shared-kernel/domain/value-objects/role.vo'
 
+function readCookie(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=')
+    if (idx === -1) continue
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim())
+    }
+  }
+  return undefined
+}
+
+function setAuthCookies(res: Response | undefined, accessToken?: string, refreshToken?: string) {
+  if (!res || typeof res.cookie !== 'function') return
+  const isProd = process.env['NODE_ENV'] === 'production'
+  const common = {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax' as const,
+    path: '/',
+    ...(isProd ? { domain: '.stayea.com' } : {}),
+  }
+  if (accessToken) {
+    res.cookie('token', accessToken, { ...common, maxAge: 7 * 24 * 60 * 60 * 1000 })
+  }
+  if (refreshToken) {
+    res.cookie('refreshToken', refreshToken, { ...common, maxAge: 30 * 24 * 60 * 60 * 1000 })
+  }
+}
+
+function clearAuthCookies(res: Response | undefined) {
+  if (!res || typeof res.clearCookie !== 'function') return
+  const isProd = process.env['NODE_ENV'] === 'production'
+  const opts = {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax' as const,
+    path: '/',
+  }
+  res.clearCookie('token', opts)
+  res.clearCookie('refreshToken', opts)
+  if (isProd) {
+    res.clearCookie('token', { ...opts, domain: '.stayea.com' })
+    res.clearCookie('refreshToken', { ...opts, domain: '.stayea.com' })
+  }
+}
+
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
@@ -35,8 +92,13 @@ export class AuthController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Register a new user' })
   @ApiResponse({ status: 201, type: RegisterResponseDto })
-  async register(@Body() dto: RegisterDto): Promise<RegisterResponseDto> {
-    return await this.authService.register(dto.email, dto.password, dto.name)
+  async register(
+    @Body() dto: RegisterDto,
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<RegisterResponseDto> {
+    const result = await this.authService.register(dto.email, dto.password, dto.name)
+    setAuthCookies(res, result.accessToken, result.refreshToken)
+    return result
   }
 
   @Post('login')
@@ -51,6 +113,7 @@ export class AuthController {
       headers: Record<string, string | string[] | undefined>
       socket?: { remoteAddress?: string }
     },
+    @Res({ passthrough: true }) res?: Response,
   ): Promise<LoginResponseDto> {
     const deviceContext = {
       ipAddress:
@@ -58,7 +121,9 @@ export class AuthController {
         req.socket?.remoteAddress,
       userAgent: req.headers['user-agent'] as string | undefined,
     }
-    return await this.authService.login(dto.email, dto.password, deviceContext)
+    const result = await this.authService.login(dto.email, dto.password, deviceContext)
+    setAuthCookies(res, result.accessToken, result.refreshToken)
+    return result
   }
 
   /**
@@ -73,11 +138,22 @@ export class AuthController {
   @ApiOperation({
     summary: 'Refresh access token',
     description:
-      'Use a refresh token to obtain a new access token (the refresh token is rotated simultaneously)',
+      'Use a refresh token (body or HttpOnly cookie) to obtain a new access token',
   })
   @ApiResponse({ status: 200, type: RefreshTokenResponseDto })
-  async refreshToken(@Body() dto: RefreshTokenDto): Promise<RefreshTokenResponseDto> {
-    return await this.authService.refreshToken(dto.refreshToken)
+  async refreshToken(
+    @Body() dto: RefreshTokenDto,
+    @Request() req?: { headers?: Record<string, string | string[] | undefined> },
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<RefreshTokenResponseDto> {
+    const token =
+      dto?.refreshToken || readCookie(req?.headers?.['cookie'] as string | undefined, 'refreshToken')
+    if (!token) {
+      throw new BadRequestException('Refresh Token must not be empty')
+    }
+    const result = await this.authService.refreshToken(token)
+    setAuthCookies(res, result.accessToken, result.refreshToken)
+    return result
   }
 
   @Get('session')
@@ -111,14 +187,21 @@ export class AuthController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Logout (single device)' })
   @ApiResponse({ status: 200, type: LogoutResponseDto })
-  async logout(@Body() dto?: LogoutDto): Promise<LogoutResponseDto> {
-    if (!dto?.refreshToken) {
+  async logout(
+    @Body() dto?: LogoutDto,
+    @Request() req?: { headers?: Record<string, string | string[] | undefined> },
+    @Res({ passthrough: true }) res?: Response,
+  ): Promise<LogoutResponseDto> {
+    clearAuthCookies(res)
+    const token =
+      dto?.refreshToken || readCookie(req?.headers?.['cookie'] as string | undefined, 'refreshToken')
+    if (!token) {
       return {
         success: true,
         message: 'Logged out successfully',
       }
     }
-    const success = await this.authService.logout(dto.refreshToken)
+    const success = await this.authService.logout(token)
     return {
       success,
       message: success

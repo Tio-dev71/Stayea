@@ -47,7 +47,7 @@ export class StayeaPaymentService {
     @Inject(DB_TOKEN) private readonly db: DrizzleDb,
     @Optional() private readonly notificationService?: StayeaNotificationService,
     @Optional() private readonly eventEmitter?: EventEmitter2
-  ) {}
+  ) { }
 
   /**
    * Get all user saved payment methods
@@ -462,7 +462,7 @@ export class StayeaPaymentService {
       if (current?.paymentStatus === "paid") return { success: true, replayed: true, bookingCode: booking.bookingCode }
       const expiresAt = (current?.details?.metadata as { expiresAt?: string })?.expiresAt
       if (!current || !["pending", "confirmed"].includes(current.status) ||
-          (current.status === "pending" && expiresAt && Date.parse(expiresAt) <= Date.now())) {
+        (current.status === "pending" && expiresAt && Date.parse(expiresAt) <= Date.now())) {
         throw new BadRequestException("Đơn đã hết hạn hoặc bị hủy. Khoản chuyển cần được đối soát.")
       }
       const isPaid = dto.status === "PAID"
@@ -1346,7 +1346,7 @@ export class StayeaPaymentService {
           status: updated.status as any,
           rejectionReason: updated.adminNotes ?? undefined,
         })
-        .catch(() => {})
+        .catch(() => { })
     }
 
     return updated

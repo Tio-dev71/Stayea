@@ -205,7 +205,7 @@ function FleetRegister({
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
         <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
           Tổng {vehicles.length} xe
         </span>
@@ -252,6 +252,7 @@ function FleetRegister({
               </div>
               <button
                 type="button"
+                aria-label={`Cập nhật thông tin xe biển số ${v.plate}`}
                 disabled={v.status === 'rented'}
                 onClick={() => setEditing(v)}
                 className="text-teal-800 underline text-xs font-semibold disabled:opacity-40 cursor-pointer"
@@ -362,10 +363,15 @@ function FleetRegister({
                     <select className={field} name="vehicleId" required defaultValue="">
                       <option value="">Chọn xe</option>
                       {vehicles
-                        .filter((v) => v.status === 'available' && v.verifiedAt)
+                        .filter(
+                          (v) =>
+                            v.status === 'available' &&
+                            Boolean(v.verifiedAt) &&
+                            v.insuranceUntil >= today,
+                        )
                         .map((v) => (
                           <option key={v.id} value={v.id}>
-                            {v.plate}
+                            {v.plate} (BH đến {v.insuranceUntil})
                           </option>
                         ))}
                     </select>
@@ -384,8 +390,12 @@ function FleetRegister({
                   </label>
                 </>
               )}
-              <button disabled={busy} className={action}>
-                {returning ? 'Ghi nhận trả xe' : 'Xác nhận giao xe'}
+              <button type="submit" disabled={busy} className={action}>
+                {busy
+                  ? 'Đang xử lý…'
+                  : returning
+                    ? 'Ghi nhận trả xe'
+                    : 'Xác nhận giao xe'}
               </button>
             </form>
           )

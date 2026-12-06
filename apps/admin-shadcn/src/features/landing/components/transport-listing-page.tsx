@@ -228,16 +228,19 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   }
 
   const [filters, setFilters] = React.useState<TransportFilterState>(INITIAL_FILTERS)
+  const [currentPage, setCurrentPage] = React.useState(1)
 
   // Reset filters
   const handleResetFilters = React.useCallback(() => {
     setFilters(INITIAL_FILTERS)
     setActiveTab("all")
+    setCurrentPage(1)
   }, [])
 
   // Sync tab change with service type filter
   function handleTabChange(tabId: string) {
     setActiveTab(tabId)
+    setCurrentPage(1)
     if (tabId === "all") {
       setFilters((prev) => ({ ...prev, selectedServiceTypes: [] }))
     } else {
@@ -286,6 +289,25 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
         return false
       }
 
+      // 5. Location filter
+      if (filters.selectedLocations.length > 0) {
+        const hay = `${item.title} ${item.location} ${item.description || ""}`.toLowerCase()
+        const matchedLoc = filters.selectedLocations.some((loc) => {
+          const normalized = loc.toLowerCase().replaceAll("-", " ")
+          return hay.includes(normalized) || (loc === "san-bay-phu-quoc" && hay.includes("sân bay"))
+        })
+        if (!matchedLoc) return false
+      }
+
+      // 6. Amenities filter
+      if (filters.selectedAmenities.length > 0) {
+        const amenHay = `${item.title} ${(item.features || []).join(" ")}`.toLowerCase()
+        const matchedAm = filters.selectedAmenities.every((am) =>
+          amenHay.includes(am.toLowerCase().replaceAll("-", " "))
+        )
+        if (!matchedAm) return false
+      }
+
       return true
     })
 
@@ -298,6 +320,10 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       return 0
     })
   }, [activeTab, filters, sortBy, transportItems])
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemsPerPage))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedItems = filteredItems.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage)
 
   return (
     <div className="w-full bg-[#f8fafc] min-h-screen pb-20">
@@ -319,7 +345,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       />
 
       {/* 2. Main Container */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+      <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
         {/* Transparent Fixed Route Fare Matrix (taxinoibai.net pattern) */}
         {popularRoutes.length > 0 && (
           <div className="mb-8 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
@@ -470,9 +496,10 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs">
                     <span className="hidden md:inline">Sắp xếp:</span>
                     <select
+                      aria-label="Sắp xếp dịch vụ di chuyển"
                       value={sortBy}
                       onChange={(e) => setSortBy(e.target.value)}
-                      className="bg-transparent font-semibold text-slate-800 outline-none cursor-pointer pr-4 appearance-none"
+                      className="bg-transparent font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0c3b40] rounded cursor-pointer pr-4 appearance-none"
                     >
                       <option value="popular">Phổ biến nhất</option>
                       <option value="price-low">Giá: Thấp đến cao</option>
@@ -488,9 +515,13 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
                   <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs">
                     <span>Hiển thị:</span>
                     <select
+                      aria-label="Số lượng hiển thị mỗi trang"
                       value={itemsPerPage}
-                      onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                      className="bg-transparent font-semibold text-slate-800 outline-none cursor-pointer pr-4 appearance-none"
+                      onChange={(e) => {
+                        setItemsPerPage(Number(e.target.value))
+                        setCurrentPage(1)
+                      }}
+                      className="bg-transparent font-semibold text-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0c3b40] rounded cursor-pointer pr-4 appearance-none"
                     >
                       <option value={12}>12 / trang</option>
                       <option value={24}>24 / trang</option>
@@ -506,10 +537,10 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
             {filteredItems.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center my-6 space-y-2">
                 <p className="text-sm font-semibold text-slate-800">
-                  Chưa có dịch vụ di chuyển nào được đăng tải.
+                  Không tìm thấy xe hoặc tuyến di chuyển phù hợp với bộ lọc hiện tại.
                 </p>
-                <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                  Bạn có thể thêm dịch vụ xe đưa đón hoặc thuê xe mới từ Hub đối tác hoặc Quản trị hệ thống.
+                <p className="text-xs text-slate-500 max-w-sm mx-auto">
+                  Hãy thử thay đổi loại xe, khu vực đón hoặc mức giá để xem thêm lựa chọn sẵn có tại Phú Quốc.
                 </p>
                 <button
                   type="button"
@@ -521,7 +552,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
               </div>
             ) : viewMode === "grid" ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3.5">
-                {filteredItems.map((item) => (
+                {paginatedItems.map((item) => (
                   <TransportCard
                     key={item.id}
                     item={item}
@@ -531,7 +562,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
               </div>
             ) : (
               <div className="space-y-3">
-                {filteredItems.map((item) => (
+                {paginatedItems.map((item) => (
                   <div
                     key={item.id}
                     className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row items-center gap-4 hover:shadow-md transition-shadow"
@@ -573,11 +604,38 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
               </div>
             )}
 
+            {/* Pagination controls */}
+            {totalPages > 1 && (
+              <div className="flex items-center justify-between pt-4 border-t border-slate-200/80">
+                <span className="text-xs text-slate-500 tabular-nums">
+                  Trang {safePage} / {totalPages} ({filteredItems.length} dịch vụ)
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* 4. Bottom Promotional & Trust Banners */}
             <TransportAdvisoryBanners />
           </div>
         </div>
-      </div>
+      </main>
 
       {/* Unified 1-Step Transport Quick Booking Modal (Route Quote or Fleet Vehicle) */}
       {(selectedQuoteBooking || selectedTransport) && (

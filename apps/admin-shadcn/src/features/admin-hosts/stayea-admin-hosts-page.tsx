@@ -17,6 +17,7 @@ import {
 import { stayeaApi } from "@/lib/stayea-api-service"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
 import { LiveStatusPill } from "@/components/live-status-pill"
+import { exportToCsv } from "@/lib/export-csv"
 import type { HostPartnerItem } from "@/features/admin-hosts/stayea-admin-hosts-mock-data"
 import { StayeaAdminHeader } from "@/features/admin-dashboard/components/stayea-admin-header"
 import { StayeaAdminSidebar } from "@/features/admin-dashboard/components/stayea-admin-sidebar"
@@ -50,7 +51,29 @@ export function StayeaAdminHostsPage({
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [adminSection, setAdminSection] = useState<
     "hosts" | "approval_queue" | "payout_requests" | "catalog_moderation" | "fleet_review"
-  >("hosts")
+  >(() => {
+    if (typeof window !== "undefined") {
+      const sec = new URLSearchParams(window.location.search).get("section")
+      if (
+        sec === "hosts" ||
+        sec === "approval_queue" ||
+        sec === "payout_requests" ||
+        sec === "catalog_moderation" ||
+        sec === "fleet_review"
+      ) {
+        return sec
+      }
+    }
+    return "hosts"
+  })
+
+  useEffect(() => {
+    if (typeof window === "undefined") return
+    const url = new URL(window.location.href)
+    if (adminSection === "hosts") url.searchParams.delete("section")
+    else url.searchParams.set("section", adminSection)
+    window.history.replaceState({}, "", url.toString())
+  }, [adminSection])
   const [activeSegment, setActiveSegment] = useState("all")
   const [searchQuery, setSearchQuery] = useState("")
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(initialModalOpen)
@@ -331,8 +354,23 @@ export function StayeaAdminHostsPage({
   }
 
   const handleExport = () => {
-    toast.success("Xuất danh sách đối tác", {
-      description: `Đang tải xuống tệp danh sách ${livePartners.length} chủ nhà và đối tác (định dạng Excel .xlsx).`,
+    exportToCsv(
+      "stayea-doi-tac",
+      ["Mã đối tác", "Tên cơ sở", "Người liên hệ", "SĐT", "Email", "Khu vực", "Trạng thái", "Doanh thu", "Hoa hồng"],
+      livePartners.map((p) => [
+        p.id,
+        p.name,
+        p.raw?.contactName || "",
+        p.raw?.phone || "",
+        p.email || "",
+        p.region || "",
+        p.statusLabel || p.status,
+        p.revenue || "0 ₫",
+        p.commission || "",
+      ])
+    )
+    toast.success("Xuất danh sách đối tác thành công", {
+      description: `Đã tải xuống tệp CSV gồm ${livePartners.length} chủ nhà và đối tác.`,
     })
   }
 
@@ -344,9 +382,6 @@ export function StayeaAdminHostsPage({
         onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         onSearch={(query) => {
           setSearchQuery(query)
-          if (query.trim()) {
-            console.log("Tìm kiếm chủ nhà/đối tác:", query)
-          }
         }}
       />
 
@@ -364,7 +399,7 @@ export function StayeaAdminHostsPage({
         </div>
 
         {/* Scrollable Content Container */}
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
+        <main id="main-content" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden">
           <div className="max-w-[1600px] mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
             {/* Top Action & Greeting Bar */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-1">

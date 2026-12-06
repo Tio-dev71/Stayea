@@ -602,7 +602,7 @@ export function PartnerPortalPage({
       onNavigateHome()
       return
     }
-    window.open("https://stayea.com", "_blank")
+    window.open("https://stayea.com", "_blank", "noopener,noreferrer")
   }
 
   return (
@@ -621,11 +621,11 @@ export function PartnerPortalPage({
       />
 
       {/* 2. Main Portal Body */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+      <main id="main-content" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
         {loading ? (
           <div className="py-20 text-center space-y-3">
             <div className="w-8 h-8 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs text-slate-500 font-medium">Đang tải dữ liệu đối tác STAYEA...</p>
+            <p className="text-xs text-slate-500 font-medium">Đang tải dữ liệu đối tác STAYEA…</p>
           </div>
         ) : !currentProfile ? (
           /* Empty State: No partners registered yet */

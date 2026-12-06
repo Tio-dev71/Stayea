@@ -75,6 +75,8 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
   const [sortBy, setSortBy] = React.useState("popular")
   const [sortDropdownOpen, setSortDropdownOpen] = React.useState(false)
   const [mobileFilterOpen, setMobileFilterOpen] = React.useState(false)
+  const [currentPage, setCurrentPage] = React.useState(1)
+  const pageSize = 12
 
   // Filter logic
   const filteredItems = React.useMemo(() => {
@@ -113,6 +115,10 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
     })
   }, [experiences, filters, searchQuery, sortBy])
 
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / pageSize))
+  const safePage = Math.min(currentPage, totalPages)
+  const paginatedItems = filteredItems.slice((safePage - 1) * pageSize, safePage * pageSize)
+
   const sortLabelMap: Record<string, string> = {
     popular: "Phổ biến nhất",
     "price-asc": "Giá thấp đến cao",
@@ -126,7 +132,7 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
       <ExperienceHero />
 
       {/* 2. Main Container with Sub-Header Toolbar & 2-Column Grid */}
-      <main className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
+      <main id="main-content" className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10">
         {/* Section Header Bar */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-6 border-b border-slate-100">
           <div className="space-y-1.5 max-w-2xl">
@@ -149,18 +155,22 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
 
           {/* Right Controls: Count + Search + Sort */}
           <div className="flex flex-wrap items-center gap-3 shrink-0 select-none">
-            <span className="text-xs text-slate-500 font-medium">
-              Hiển thị {filteredItems.length === 0 ? 0 : 1}-{Math.min(12, filteredItems.length)} trong {filteredItems.length} trải nghiệm
+            <span className="text-xs text-slate-500 font-medium tabular-nums">
+              Hiển thị {filteredItems.length === 0 ? 0 : (safePage - 1) * pageSize + 1}–{Math.min(safePage * pageSize, filteredItems.length)} trong {filteredItems.length} trải nghiệm
             </span>
 
             {/* Search Input Box */}
             <div className="relative">
               <input
-                type="text"
+                type="search"
+                aria-label="Tìm kiếm trải nghiệm"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Tìm kiếm trải nghiệm..."
-                className="w-48 sm:w-56 pl-3 pr-8 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-[#0c3b40] transition-colors shadow-2xs"
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
+                  setCurrentPage(1)
+                }}
+                placeholder="Tìm kiếm trải nghiệm…"
+                className="w-48 sm:w-56 pl-3 pr-8 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-800 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0c3b40] focus-visible:border-[#0c3b40] transition-colors shadow-2xs"
               />
               <Search className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
@@ -239,6 +249,7 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
                   <span className="font-bold text-base text-slate-900">Danh mục & Bộ lọc</span>
                   <button
                     type="button"
+                    aria-label="Đóng bộ lọc"
                     onClick={() => setMobileFilterOpen(false)}
                     className="p-1 rounded-md text-slate-400 hover:text-slate-700"
                   >
@@ -259,25 +270,56 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
             {filteredItems.length === 0 ? (
               <div className="py-16 text-center bg-white rounded-2xl border border-slate-100 p-8 space-y-2">
                 <p className="text-slate-800 font-bold text-sm">
-                  Chưa có trải nghiệm nào được đăng tải.
+                  Không tìm thấy trải nghiệm phù hợp với bộ lọc hiện tại.
                 </p>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Bạn có thể tự đăng ký thêm tour đảo, lặn ngắm san hô hoặc hoạt động vui chơi từ Hub đối tác hoặc Quản trị hệ thống.
+                  Hãy thử thay đổi từ khóa tìm kiếm, thời lượng hoặc mức giá để khám phá thêm tour tại Phú Quốc.
                 </p>
                 <button
                   type="button"
-                  onClick={() => setFilters(INITIAL_FILTERS)}
+                  onClick={() => {
+                    setFilters(INITIAL_FILTERS)
+                    setSearchQuery("")
+                    setCurrentPage(1)
+                  }}
                   className="mt-3 text-xs font-semibold text-[#0c3b40] hover:underline cursor-pointer"
                 >
                   Xóa tất cả bộ lọc và thử lại
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
-                {filteredItems.map((item) => (
-                  <ExperienceCard key={item.id} item={item} onSelect={() => handleViewDetail(item)} />
-                ))}
-              </div>
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-5">
+                  {paginatedItems.map((item) => (
+                    <ExperienceCard key={item.id} item={item} onSelect={() => handleViewDetail(item)} />
+                  ))}
+                </div>
+                {totalPages > 1 && (
+                  <div className="flex items-center justify-between pt-4 border-t border-slate-200/80">
+                    <span className="text-xs text-slate-500 tabular-nums">
+                      Trang {safePage} / {totalPages}
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safePage <= 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        Trang trước
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safePage >= totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                      >
+                        Trang sau
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -237,8 +237,8 @@ export function StayCard({ item, isListView = false, onSelect }: StayCardProps) 
         </div>
 
         {/* 3. Footer Row: Price + CTA Button */}
-        <div className="flex items-center justify-between pt-3 mt-3 border-t border-slate-100">
-          <div>
+        <div className="flex items-center justify-between gap-2 pt-3 mt-3 border-t border-slate-100">
+          <div className="whitespace-nowrap tabular-nums">
             <span className="font-bold text-slate-900 text-[13.5px] sm:text-[14px]">
               {item.formattedPrice}
             </span>
@@ -247,7 +247,7 @@ export function StayCard({ item, isListView = false, onSelect }: StayCardProps) 
 
           <Link
             href={`#details-${item.id}`} onClick={(e) => { if (onSelect) { e.preventDefault(); onSelect(); } }}
-            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#0c3b40] hover:bg-[#072528] text-white text-[11px] font-semibold shadow-xs transition-all active:scale-95"
+            className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-lg bg-[#0c3b40] hover:bg-[#072528] text-white text-[11px] font-semibold shadow-xs transition-colors active:scale-95 whitespace-nowrap shrink-0"
           >
             <span>Xem chi tiết</span>
             <ArrowRight className="w-3 h-3" />

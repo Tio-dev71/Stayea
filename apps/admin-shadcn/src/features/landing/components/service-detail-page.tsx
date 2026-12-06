@@ -2,7 +2,8 @@
 
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
-import { getUser } from "@/lib/token"
+import { getToken, getUser } from "@/lib/token"
+import { RichTextPreview } from "@/features/partner-portal/components/rich-text-preview"
 import * as React from "react"
 import { toast } from "sonner"
 import Image from "next/image"
@@ -207,10 +208,11 @@ export function ServiceDetailPage({
   const [isWishlisted, setIsWishlisted] = React.useState(false)
   const [relatedItems, setRelatedItems] = React.useState<any[]>([])
   React.useEffect(() => {
+    if (!getToken()) return
     let isMounted = true
     stayeaApi.getUserFavorites().then((items) => {
       if (isMounted) setIsWishlisted(items.some((favorite: any) => favorite.itemId === activeItem.id))
-    })
+    }).catch(() => {})
     return () => { isMounted = false }
   }, [activeItem.id])
 
@@ -749,43 +751,45 @@ export function ServiceDetailPage({
           </div>
         </div>
 
-        {/* 3. Luxury 5-Photo Gallery */}
+        {/* 3. Luxury Photo Gallery (adapts cleanly for 1 photo vs multi-photo) */}
         <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden bg-slate-100 shadow-xs border border-slate-200/80 mb-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2 h-[340px] sm:h-[420px] lg:h-[480px]">
-            {/* Main Hero Photo (Takes 2 cols on medium+) */}
+            {/* Main Hero Photo (Full width when single image, 2 cols when multi-image) */}
             <div
-              className="relative md:col-span-2 h-full cursor-pointer group overflow-hidden"
+              className={`relative ${galleryImages.length <= 1 ? "md:col-span-4" : "md:col-span-2"} h-full cursor-pointer group overflow-hidden`}
               onClick={() => {
                 setCurrentGalleryIndex(0)
                 setGalleryModalOpen(true)
               }}
             >
-              {galleryImages[0] ? <Image src={galleryImages[0]} alt={activeItem.title} fill priority className="object-cover group-hover:scale-105 transition-transform duration-700 ease-out" sizes="(max-width: 768px) 100vw, 50vw" /> : <div className="absolute inset-0 bg-slate-100" />}
+              {galleryImages[0] ? <Image src={galleryImages[0]} alt={activeItem.title} fill priority className="object-cover group-hover:scale-105 transition-transform duration-700 ease-out" sizes={galleryImages.length <= 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"} /> : <div className="absolute inset-0 bg-slate-100" />}
               <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
             </div>
 
-            {/* 4 Supporting Photos in 2x2 grid */}
-            <div className="hidden md:grid md:col-span-2 grid-cols-2 gap-2 h-full">
-              {galleryImages.slice(1, 5).map((img: string, idx: number) => (
-                <div
-                  key={`grid-photo-${img}`}
-                  className="relative h-full cursor-pointer group overflow-hidden bg-slate-100"
-                  onClick={() => {
-                    setCurrentGalleryIndex(idx + 1)
-                    setGalleryModalOpen(true)
-                  }}
-                >
-                  <Image
-                    src={img}
-                    alt={`${activeItem.title} ảnh ${idx + 2}`}
-                    fill
-                    className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
-                    sizes="25vw"
-                  />
-                  <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
-                </div>
-              ))}
-            </div>
+            {/* 4 Supporting Photos in 2x2 grid (only shown when > 1 image) */}
+            {galleryImages.length > 1 && (
+              <div className="hidden md:grid md:col-span-2 grid-cols-2 gap-2 h-full">
+                {galleryImages.slice(1, 5).map((img: string, idx: number) => (
+                  <div
+                    key={`grid-photo-${img}`}
+                    className="relative h-full cursor-pointer group overflow-hidden bg-slate-100"
+                    onClick={() => {
+                      setCurrentGalleryIndex(idx + 1)
+                      setGalleryModalOpen(true)
+                    }}
+                  >
+                    <Image
+                      src={img}
+                      alt={`${activeItem.title} ảnh ${idx + 2}`}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                      sizes="25vw"
+                    />
+                    <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Floating 'View All Photos' Button */}
@@ -809,9 +813,14 @@ export function ServiceDetailPage({
             {/* C. Catalog description */}
             <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
               <h2 className="text-base font-bold text-slate-900 mb-3">Mô tả dịch vụ</h2>
-              <p className="text-xs sm:text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                {activeItem.description || "Chưa có mô tả cho dịch vụ này."}
-              </p>
+              {activeItem.description ? (
+                <RichTextPreview
+                  content={String(activeItem.description)}
+                  className="text-xs sm:text-sm text-slate-600 leading-relaxed"
+                />
+              ) : (
+                <p className="text-xs sm:text-sm text-slate-500">Chưa có mô tả cho dịch vụ này.</p>
+              )}
             </div>
 
             {/* D. Selectable Room / Package / Service Variants */}
@@ -861,7 +870,12 @@ export function ServiceDetailPage({
                                 </span>
                               )}
                             </div>
-                            <p className="text-xs text-slate-500 mt-1">{variant.desc}</p>
+                            <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                              {String(variant.desc || "")
+                                .replace(/\*\*(.*?)\*\*/g, "$1")
+                                .replace(/__(.*?)__/g, "$1")
+                                .replace(/^#{1,6}\s+/gm, "")}
+                            </p>
                             <div className="text-[11px] text-slate-400 mt-1 font-medium">{variant.specs}</div>
                           </div>
                         </div>
@@ -898,11 +912,13 @@ export function ServiceDetailPage({
                     <span>Vị trí & Khoảng cách Danh thắng Phú Quốc</span>
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Khoảng cách thực tế và thời gian ước tính từ cơ sở nghỉ dưỡng
+                    {type === "transport"
+                      ? "Khoảng cách tham khảo từ khu vực giao nhận xe tại Phú Quốc"
+                      : "Khoảng cách thực tế và thời gian ước tính từ cơ sở nghỉ dưỡng"}
                   </p>
                 </div>
                 <span className="text-[11px] font-semibold text-[#0c3b40] bg-[#0c3b40]/5 px-2.5 py-1 rounded-full">
-                  Bắc Đảo Phú Quốc
+                  {activeItem.location || activeItem.area || "Phú Quốc"}
                 </span>
               </div>
 
@@ -1007,7 +1023,13 @@ export function ServiceDetailPage({
             <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-4">
               <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
                 <FileCheck className="w-4 h-4 text-[#0c3b40]" />
-                <span>Quy định & Chính sách lưu trú</span>
+                <span>
+                  {type === "transport"
+                    ? "Quy định & Chính sách thuê xe"
+                    : type === "experience"
+                      ? "Quy định & Chính sách trải nghiệm"
+                      : "Quy định & Chính sách lưu trú"}
+                </span>
               </h2>
 
               <p className="text-xs text-slate-600 whitespace-pre-line">{activeItem.cancellationPolicy || "Chính sách chưa được cập nhật."}</p>

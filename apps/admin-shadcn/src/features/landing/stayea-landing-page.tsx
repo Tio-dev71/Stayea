@@ -1685,7 +1685,17 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
         onSelectDropdown={setActiveDropdown}
         onDropdownEnter={handleDropdownEnter}
         onDropdownLeave={handleDropdownLeave}
-        activeItem={activeItem}
+        activeItem={
+          currentPage === "service-detail"
+            ? selectedServiceItem?.type === "transport"
+              ? "Di chuyển"
+              : selectedServiceItem?.type === "experience"
+                ? "Trải nghiệm"
+                : selectedServiceItem?.type === "package"
+                  ? "Gói"
+                  : "Lưu trú"
+            : activeItem
+        }
         onNavigate={handleNavigate}
         isLoggedIn={currentPage === "profile" || isLoggedIn}
         currentUser={currentUser}

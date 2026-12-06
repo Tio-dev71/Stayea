@@ -13,6 +13,7 @@ import { DealsMegaMenu } from "./deals-mega-menu"
 import { PackageMegaMenu } from "./package-mega-menu"
 import { BookingLookupModal } from "./booking-lookup-modal"
 import { stayeaApi } from "@/lib/stayea-api-service"
+import { getToken } from "@/lib/token"
 
 export interface NotificationItem {
   id: string
@@ -127,6 +128,11 @@ export function StayeaHeader({
       setReadNotifIds(stored ? new Set(JSON.parse(stored)) : new Set())
     } catch {
       setReadNotifIds(new Set())
+    }
+
+    // Only fetch user notifications when authenticated (avoid 401 console errors for guests)
+    if (!getToken() || !currentUser?.email) {
+      return
     }
 
     // Fetch dynamic notifications from backend

@@ -45,17 +45,35 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       setTransportItems(services.map((service: any) => {
         const title = String(service.title || "")
         const attrs = service.attributes || {}
-        const typeId: TransportItem["serviceTypeId"] = /airport|sân bay|đưa đón/i.test(title)
+        const vehicleTypeRaw = String(attrs.vehicleType || "")
+        const combined = `${title} ${vehicleTypeRaw}`
+        const isMotorbike =
+          /xe máy|tay ga|xe số|motorbike|scooter|moto|wave|vision|air\s*blade|lead|vario|sirius|exciter|winner|pcx|nvx|\bsh\b|2 bánh/i.test(
+            combined
+          )
+        const typeId: TransportItem["serviceTypeId"] = /airport|sân bay|đưa đón/i.test(combined)
           ? "airport-transfer"
-          : attrs.hasDriver ? "private-driver" : /xe máy|motorbike/i.test(title)
-            ? "motorbike-rental" : "car-rental"
+          : isMotorbike
+            ? "motorbike-rental"
+            : attrs.hasDriver
+              ? "private-driver"
+              : "car-rental"
         const price = Number(service.price || 0)
         const images = Array.isArray(service.images) ? service.images : []
         const features = Array.isArray(attrs.amenities) ? attrs.amenities : []
+        const cleanUnit = String(service.unit || "ngày").replace(/^\/\s*/, "")
         return {
           id: service.id,
           title,
-          serviceType: attrs.vehicleType || (typeId === "airport-transfer" ? "Đưa đón sân bay" : "Dịch vụ di chuyển"),
+          serviceType:
+            isMotorbike && !/xe máy|tay ga|xe số/i.test(vehicleTypeRaw)
+              ? "Thuê xe máy"
+              : vehicleTypeRaw ||
+                (typeId === "airport-transfer"
+                  ? "Đưa đón sân bay"
+                  : typeId === "motorbike-rental"
+                    ? "Thuê xe máy"
+                    : "Dịch vụ di chuyển"),
           serviceTypeId: typeId,
           location: service.location || "",
           description: service.description || "",
@@ -63,7 +81,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
           reviewsCount: Number(service.reviewCount || 0),
           price,
           priceDisplay: `${price.toLocaleString("vi-VN")} đ`,
-          priceUnit: service.unit || "ngày",
+          priceUnit: `/ ${cleanUnit}`,
           features: features.map((feature: any) => ({ icon: "check", label: typeof feature === "string" ? feature : feature.label || feature.name || "" })),
           imageUrl: images[0] || "",
         }

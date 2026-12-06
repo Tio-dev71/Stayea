@@ -270,22 +270,28 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
             {filteredItems.length === 0 ? (
               <div className="py-16 text-center bg-white rounded-2xl border border-slate-100 p-8 space-y-2">
                 <p className="text-slate-800 font-bold text-sm">
-                  Không tìm thấy trải nghiệm phù hợp với bộ lọc hiện tại.
+                  {experiences.length === 0
+                    ? "Hiện chưa có trải nghiệm nào đang mở bán."
+                    : "Không tìm thấy trải nghiệm phù hợp với bộ lọc hiện tại."}
                 </p>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Hãy thử thay đổi từ khóa tìm kiếm, thời lượng hoặc mức giá để khám phá thêm tour tại Phú Quốc.
+                  {experiences.length === 0
+                    ? "Các tour đảo, lặn ngắm san hô và hoạt động bản địa tại Phú Quốc đang được cập nhật."
+                    : "Hãy thử thay đổi từ khóa tìm kiếm, thời lượng hoặc mức giá để khám phá thêm tour tại Phú Quốc."}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilters(INITIAL_FILTERS)
-                    setSearchQuery("")
-                    setCurrentPage(1)
-                  }}
-                  className="mt-3 text-xs font-semibold text-[#0c3b40] hover:underline cursor-pointer"
-                >
-                  Xóa tất cả bộ lọc và thử lại
-                </button>
+                {experiences.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFilters(INITIAL_FILTERS)
+                      setSearchQuery("")
+                      setCurrentPage(1)
+                    }}
+                    className="mt-3 text-xs font-semibold text-[#0c3b40] hover:underline cursor-pointer"
+                  >
+                    Xóa tất cả bộ lọc và thử lại
+                  </button>
+                )}
               </div>
             ) : (
               <>

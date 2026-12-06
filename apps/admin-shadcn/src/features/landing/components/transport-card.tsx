@@ -87,6 +87,16 @@ function renderServiceIcon(serviceTypeId: string) {
   }
 }
 
+function stripMarkdownPreview(raw: string): string {
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
 export function TransportCard({ item, onSelect }: TransportCardProps) {
   const [isFavorite, setIsFavorite] = React.useState(false)
 
@@ -155,25 +165,27 @@ export function TransportCard({ item, onSelect }: TransportCardProps) {
 
           {/* Short Description */}
           <p className="text-[11px] text-slate-500 leading-relaxed line-clamp-2 min-h-[32px]">
-            {item.description}
+            {stripMarkdownPreview(item.description || "")}
           </p>
         </div>
 
         {/* Rating & Price */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1">
+        <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-1.5">
           {/* Star Rating */}
           <div className="flex items-center gap-1 shrink-0">
             <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400 shrink-0" />
-            <span className="text-xs font-bold text-slate-800">{item.rating}</span>
-            <span className="text-[10px] text-slate-400">({item.reviewsCount})</span>
+            <span className="text-xs font-bold text-slate-800 tabular-nums">{item.rating}</span>
+            <span className="text-[10px] text-slate-400 tabular-nums">({item.reviewsCount})</span>
           </div>
 
           {/* Price */}
-          <div className="text-right">
+          <div className="text-right whitespace-nowrap shrink-0 tabular-nums">
             <span className="text-xs sm:text-[13px] font-bold text-slate-900 tracking-tight">
               {item.priceDisplay}
             </span>
-            <span className="text-[10px] text-slate-500 ml-1">{item.priceUnit}</span>
+            <span className="text-[10px] text-slate-500 ml-0.5">
+              {item.priceUnit?.startsWith("/") ? item.priceUnit : `/ ${item.priceUnit || "ngày"}`}
+            </span>
           </div>
         </div>
 

@@ -264,8 +264,19 @@ export function PartnerInventoryCalendar({
               <span className="text-xs text-slate-500 pr-1">{unitName}/ngày</span>
             </div>
             <button
-              onClick={handleApplyBatchSlots}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+              type="button"
+              onClick={() => {
+                if (
+                  typeof window !== "undefined" &&
+                  !window.confirm(
+                    `Áp dụng hạn mức ${batchSlots} ${unitName}/ngày cho toàn bộ ${selectedMonth}? Thao tác sẽ ghi đè cài đặt từng ngày trong tháng này.`
+                  )
+                ) {
+                  return
+                }
+                handleApplyBatchSlots()
+              }}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Áp dụng toàn tháng</span>
@@ -275,13 +286,25 @@ export function PartnerInventoryCalendar({
           {/* Quick Filter Buttons */}
           <div className="flex items-center gap-2 flex-wrap">
             <button
+              type="button"
               onClick={handleBulkOpenWeekend}
               className="px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 hover:bg-slate-100 text-xs font-medium transition-colors cursor-pointer shadow-xs"
             >
               Mở Cuối Tuần
             </button>
             <button
-              onClick={handleBulkCloseMonth}
+              type="button"
+              onClick={() => {
+                if (
+                  typeof window !== "undefined" &&
+                  !window.confirm(
+                    `Xác nhận ĐÓNG TOÀN BỘ lịch mở bán trong ${selectedMonth}? Khách hàng sẽ không thể đặt dịch vụ này trong cả tháng.`
+                  )
+                ) {
+                  return
+                }
+                handleBulkCloseMonth()
+              }}
               className="px-3 py-1.5 rounded-xl bg-white border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium transition-colors cursor-pointer shadow-xs"
             >
               Đóng Cả Tháng
@@ -358,19 +381,21 @@ export function PartnerInventoryCalendar({
             )
           })()}
 
-        {/* Weekday Labels */}
-        <div className="grid grid-cols-7 gap-2 mt-4 text-center text-xs font-semibold text-slate-500">
-          <div>T2</div>
-          <div>T3</div>
-          <div>T4</div>
-          <div>T5</div>
-          <div>T6</div>
-          <div className="text-emerald-700 font-bold">T7 (Cuối tuần)</div>
-          <div className="text-emerald-700 font-bold">CN (Cuối tuần)</div>
-        </div>
+        <div className="overflow-x-auto -mx-2 px-2 pb-1">
+          <div className="min-w-[680px]">
+            {/* Weekday Labels */}
+            <div className="grid grid-cols-7 gap-2 mt-4 text-center text-xs font-semibold text-slate-500">
+              <div>T2</div>
+              <div>T3</div>
+              <div>T4</div>
+              <div>T5</div>
+              <div>T6</div>
+              <div className="text-emerald-700 font-bold">T7 (Cuối tuần)</div>
+              <div className="text-emerald-700 font-bold">CN (Cuối tuần)</div>
+            </div>
 
-        {/* Calendar Grid */}
-        <div className="grid grid-cols-7 gap-2 mt-2">
+            {/* Calendar Grid */}
+            <div className="grid grid-cols-7 gap-2 mt-2">
           {Array.from({ length: leadingEmptyDays }).map((_, blankIdx) => (
             <div key={`empty-${blankIdx}`} className="min-h-[105px] rounded-xl bg-slate-50/40" />
           ))}
@@ -400,20 +425,21 @@ export function PartnerInventoryCalendar({
                   <button
                     type="button"
                     onClick={(e) => toggleDayAvailability(idx, e)}
-                    className="p-1 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
+                    aria-label={isAvail ? `Đóng ngày ${slot.date}` : `Mở ngày ${slot.date}`}
+                    className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors cursor-pointer"
                     title={isAvail ? "Bấm để Đóng ngày này" : "Bấm để Mở ngày này"}
                   >
                     {isAvail ? (
-                      <Unlock className="w-3 h-3 text-emerald-700" />
+                      <Unlock className="w-3.5 h-3.5 text-emerald-700" />
                     ) : (
-                      <Lock className="w-3 h-3 text-rose-500" />
+                      <Lock className="w-3.5 h-3.5 text-rose-500" />
                     )}
                   </button>
                 </div>
 
                 {/* Status & Price */}
                 <div className="my-1">
-                  <div className="text-[11px] font-bold text-emerald-800">
+                  <div className="text-[11px] font-bold text-emerald-800 tabular-nums">
                     {dayPrice.toLocaleString("vi-VN")} ₫
                   </div>
 
@@ -429,11 +455,10 @@ export function PartnerInventoryCalendar({
                       return (
                         <div className="flex items-center justify-between mt-1 pt-1 border-t border-emerald-100">
                           <span
-                            className={`text-[10px] font-semibold ${
-                              isCappedByFleet && effectiveAvail === 0
-                                ? "text-amber-700"
-                                : "text-emerald-900"
-                            }`}
+                            className={`text-[10px] font-semibold ${isCappedByFleet && effectiveAvail === 0
+                              ? "text-amber-700"
+                              : "text-emerald-900"
+                              }`}
                             title={
                               isCappedByFleet
                                 ? `Hạn mức ngày: ${slot.slots} ${unitName} · Xe đã xác minh: ${slot.fleetCapacity} ${unitName}`
@@ -444,25 +469,27 @@ export function PartnerInventoryCalendar({
                               ? `Còn ${effectiveAvail}/${slot.slots} ${unitName}`
                               : `Còn ${effectiveAvail} ${unitName}`}
                           </span>
-                          <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={(e) => adjustDaySlots(idx, -1, e)}
-                          className="w-4 h-4 rounded bg-slate-200/80 hover:bg-rose-100 text-slate-600 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
-                          title="Giảm 1 chỗ"
-                        >
-                          <Minus className="w-2.5 h-2.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => adjustDaySlots(idx, 1, e)}
-                          className="w-4 h-4 rounded bg-slate-200/80 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-colors cursor-pointer"
-                          title="Tăng 1 chỗ"
-                        >
-                          <Plus className="w-2.5 h-2.5" />
-                        </button>
-                      </div>
-                    </div>
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => adjustDaySlots(idx, -1, e)}
+                              aria-label={`Giảm 1 ${unitName} ngày ${slot.date}`}
+                              className="w-6 h-6 rounded-md bg-slate-200/80 hover:bg-rose-100 text-slate-600 hover:text-rose-600 flex items-center justify-center transition-colors cursor-pointer"
+                              title="Giảm 1 chỗ"
+                            >
+                              <Minus className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => adjustDaySlots(idx, 1, e)}
+                              aria-label={`Tăng 1 ${unitName} ngày ${slot.date}`}
+                              className="w-6 h-6 rounded-md bg-slate-200/80 hover:bg-emerald-100 text-slate-600 hover:text-emerald-700 flex items-center justify-center transition-colors cursor-pointer"
+                              title="Tăng 1 chỗ"
+                            >
+                              <Plus className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
                       )
                     })()
                   ) : (
@@ -474,6 +501,8 @@ export function PartnerInventoryCalendar({
               </div>
             )
           })}
+            </div>
+          </div>
         </div>
 
         {/* Legend */}

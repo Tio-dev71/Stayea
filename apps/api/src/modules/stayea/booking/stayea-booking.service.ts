@@ -17,6 +17,8 @@ import {
   stayeaClubProfilesTable,
   stayeaClubPointsTransactionsTable,
   stayeaExperiencesTable,
+  stayeaFlightsTable,
+  stayeaPackagesTable,
   stayeaPromotionsTable,
   stayeaUserVouchersTable,
   partnerInventoryTable,
@@ -94,9 +96,9 @@ export class StayeaBookingService {
 
     const guestCount = Math.max(1, Number(dto.guestCount ?? 1))
 
-    // 2. Server-side price verification to prevent price tampering
-    let verifiedTotal = Number(dto.totalAmount)
-    if (verifiedTotal < 0 || Number.isNaN(verifiedTotal)) {
+    // 2. Server-side price verification to prevent price tampering (never trust client dto.totalAmount)
+    let verifiedTotal = 0
+    if (Number(dto.totalAmount) < 0 || Number.isNaN(Number(dto.totalAmount))) {
       throw new BadRequestException({
         code: ErrorCode.BAD_REQUEST,
         message: "Tổng tiền đặt dịch vụ không hợp lệ",
@@ -128,28 +130,57 @@ export class StayeaBookingService {
         verifiedTotal = supply.amount
         if (dto.bookingType !== "combo") dto = { ...dto, title: supply.title, destination: supply.location }
       }
-      if (dto.bookingType === "experience" && dto.details?.experienceId) {
+      if (dto.bookingType === "experience") {
+        const expId = dto.details?.experienceId || dto.details?.serviceId
+        if (!expId) {
+          throw new BadRequestException("Vui lòng chọn tour/trải nghiệm từ danh mục.")
+        }
         const [exp] = await tx
           .select()
           .from(stayeaExperiencesTable)
-          .where(eq(stayeaExperiencesTable.id, dto.details.experienceId))
+          .where(eq(stayeaExperiencesTable.id, expId))
           .limit(1)
         if (exp) {
-          const pricePerGuest = Number(exp.price)
-          const expectedTotal = pricePerGuest * guestCount
-          if (verifiedTotal <= 0 || Math.abs(verifiedTotal - expectedTotal) > 100) {
-            verifiedTotal = expectedTotal
-          }
+          verifiedTotal = Number(exp.price) * guestCount
         } else {
           const [svc] = await tx
             .select()
             .from(partnerServicesTable)
-            .where(eq(partnerServicesTable.id, dto.details.experienceId))
+            .where(eq(partnerServicesTable.id, expId))
             .limit(1)
-          if (svc) {
-            verifiedTotal = Number(svc.price) * guestCount
+          if (!svc) {
+            throw new NotFoundException("Không tìm thấy dịch vụ trải nghiệm trong hệ thống.")
           }
+          verifiedTotal = Number(svc.price) * guestCount
         }
+      } else if (dto.bookingType === "package") {
+        const pkgId = dto.details?.packageId || dto.details?.serviceId
+        if (!pkgId) {
+          throw new BadRequestException("Vui lòng chọn gói dịch vụ từ danh mục.")
+        }
+        const [pkg] = await tx
+          .select()
+          .from(stayeaPackagesTable)
+          .where(eq(stayeaPackagesTable.id, pkgId))
+          .limit(1)
+        if (!pkg) {
+          throw new NotFoundException("Không tìm thấy gói dịch vụ trong hệ thống.")
+        }
+        verifiedTotal = Number(pkg.price) * guestCount
+      } else if (dto.bookingType === "flight") {
+        const flightId = dto.details?.flightId
+        if (!flightId) {
+          throw new BadRequestException("Vui lòng chọn chuyến bay từ danh mục.")
+        }
+        const [flight] = await tx
+          .select()
+          .from(stayeaFlightsTable)
+          .where(eq(stayeaFlightsTable.id, flightId))
+          .limit(1)
+        if (!flight) {
+          throw new NotFoundException("Không tìm thấy chuyến bay trong hệ thống.")
+        }
+        verifiedTotal = Number(flight.price) * guestCount
       } else if (dto.bookingType === "transport") {
         const tq = dto.details?.transportQuote
         if (!supply && !tq) throw new BadRequestException("Vui lòng chọn xe hoặc tuyến đưa đón.")
@@ -199,10 +230,18 @@ export class StayeaBookingService {
           bundleSum += STAYEA_AIRPORT_TRANSFER_ADDON_PRICES[comboAddon]
           bundleParts += 1
         }
-        if (bundleSum > 0) {
-          // Apply 10% Combo Bundle discount when combining 2+ services
-          verifiedTotal = bundleParts >= 2 ? Math.round(bundleSum * 0.9) : bundleSum
+        if (bundleSum <= 0) {
+          throw new BadRequestException("Combo cần bao gồm ít nhất một dịch vụ hợp lệ từ danh mục.")
         }
+        // Apply 10% Combo Bundle discount when combining 2+ services
+        verifiedTotal = bundleParts >= 2 ? Math.round(bundleSum * 0.9) : bundleSum
+      }
+
+      if (!Number.isFinite(verifiedTotal) || verifiedTotal <= 0) {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: "Không thể xác minh đơn giá dịch vụ hợp lệ từ hệ thống.",
+        })
       }
 
       // Add-on cross-sell: Airport Transfer PQC bundled into Stay or Package reservations
@@ -429,13 +468,15 @@ export class StayeaBookingService {
 
       // Automatically dispatch order to partnerOrdersTable so Admin Approval Queue
       // and Partner Hub receive and update the state in real time!
-      try {
+      // Use a SAVEPOINT (nested transaction) for optional dispatch so a non-critical error
+      // never puts the outer PostgreSQL booking transaction into aborted state (25P02).
+      const dispatchPartnerOrder = async (execTx: typeof tx) => {
         let targetPartnerId: string | null = null
 
         // 1. Prioritize real owner from partnerServicesTable
         const serviceLookupId = supply?.service?.id || dto.details?.experienceId
         if (serviceLookupId) {
-          const [service] = await tx
+          const [service] = await execTx
             .select()
             .from(partnerServicesTable)
             .where(eq(partnerServicesTable.id, serviceLookupId))
@@ -448,7 +489,7 @@ export class StayeaBookingService {
         // 2. Fetch partner profile
         let matchedPartner: any = null
         if (targetPartnerId) {
-          const [p] = await tx
+          const [p] = await execTx
             .select()
             .from(partnerProfilesTable)
             .where(eq(partnerProfilesTable.id, targetPartnerId))
@@ -465,7 +506,7 @@ export class StayeaBookingService {
                 ? "tour"
                 : "transport"
 
-          const [fallback] = await tx
+          const [fallback] = await execTx
             .select()
             .from(partnerProfilesTable)
             .where(
@@ -491,7 +532,7 @@ export class StayeaBookingService {
           const customerName = dto.details?.contactInfo?.fullName || "Khách hàng STAYEA"
           const customerEmail = dto.details?.contactInfo?.email || null
 
-          await tx.insert(partnerOrdersTable).values({
+          await execTx.insert(partnerOrdersTable).values({
             id: `pord-${crypto.randomUUID()}`,
             orderCode: `ORD-${bookingCode}`,
             partnerId: targetPartnerId,
@@ -557,10 +598,20 @@ export class StayeaBookingService {
           }
           })
         }
-      } catch (orderErr) {
-        if (supply?.service) throw orderErr
-        // Log but do not block booking if partner order dispatch hits non-critical warning
-        console.warn("[StayeaBooking] Partner order dispatch warning:", orderErr)
+      }
+
+      if (supply?.service) {
+        await dispatchPartnerOrder(tx)
+      } else {
+        try {
+          if (typeof (tx as any).transaction === "function") {
+            await (tx as any).transaction(async (savepointTx: typeof tx) => dispatchPartnerOrder(savepointTx))
+          } else {
+            await dispatchPartnerOrder(tx)
+          }
+        } catch (orderErr) {
+          this.logger.warn(`[StayeaBooking] Optional partner order dispatch failed (rolled back savepoint): ${orderErr}`)
+        }
       }
 
       afterCommit.push(() => {
@@ -591,15 +642,10 @@ export class StayeaBookingService {
   /**
    * Find user bookings with optional status or type filter
    */
-  async findUserBookings(userId: string, query: BookingQueryDto, userEmail?: string) {
-    const userMatchConditions = [eq(stayeaBookingsTable.userId, userId)]
-    if (userEmail) {
-      userMatchConditions.push(
-        sql`lower(${stayeaBookingsTable.details}->'contactInfo'->>'email') = ${userEmail.toLowerCase()}`
-      )
-    }
-
-    const conditions = [or(...userMatchConditions)]
+  async findUserBookings(userId: string, query: BookingQueryDto, _userEmail?: string) {
+    // Match strictly by authenticated userId to prevent unauthenticated guest bookings
+    // from injecting spoofed records into another user's booking history via contactInfo.email.
+    const conditions = [eq(stayeaBookingsTable.userId, userId)]
 
     if (query.status && query.status !== "all") {
       conditions.push(eq(stayeaBookingsTable.status, query.status as any))
@@ -890,6 +936,16 @@ export class StayeaBookingService {
     const nowIso = new Date().toISOString()
 
     return this.db.transaction(async tx => {
+    // Only one PM2 cluster worker executes the expiry sweep each minute
+    if (typeof (tx as any).execute === "function") {
+      const lockRes = await tx.execute(
+        sql`SELECT pg_try_advisory_xact_lock(hashtextextended('cron:release-expired-bookings', 0)) AS acquired`
+      )
+      const acquired = (lockRes as any)?.rows?.[0]?.acquired
+      if (acquired === false) {
+        return { releasedCount: 0 }
+      }
+    }
     const expiredBookings = await tx.update(stayeaBookingsTable).set({ status: "cancelled", updatedAt: new Date() })
       .where(
         and(

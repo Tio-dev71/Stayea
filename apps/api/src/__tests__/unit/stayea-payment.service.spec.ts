@@ -620,4 +620,41 @@ describe("stayea payment service", () => {
       resolution: "refunded",
     })
   })
+
+  it("rejects raw credit card PAN submission in addPaymentMethod (PCI-DSS)", async () => {
+    const mockDb = {}
+    const service = new StayeaPaymentService(mockDb as any)
+
+    await expect(
+      service.addPaymentMethod("user-1", {
+        type: "credit_card",
+        brand: "visa",
+        title: "Visa 4242",
+        details: { cardNumber: "4242424242424242" },
+      } as any)
+    ).rejects.toThrow(BadRequestException)
+  })
+
+  it("ignores SePay webhook when VIETQR_ACCOUNT_NO is configured and accountNumber is omitted", async () => {
+    const prevAcc = process.env["VIETQR_ACCOUNT_NO"]
+    const prevKey = process.env["SEPAY_API_KEY"]
+    process.env["VIETQR_ACCOUNT_NO"] = "0988776655"
+    delete process.env["SEPAY_API_KEY"]
+    try {
+      const mockDb = { select: vi.fn() }
+      const service = new StayeaPaymentService(mockDb as any)
+      const res = await service.handleSepayWebhook({
+        transferType: "in",
+        transferAmount: 500_000,
+        content: "STAYEA STA-202612-ABCDEF1234567890",
+      })
+      expect(res).toMatchObject({ success: true, ignored: true })
+      expect(mockDb.select).not.toHaveBeenCalled()
+    } finally {
+      if (prevAcc === undefined) delete process.env["VIETQR_ACCOUNT_NO"]
+      else process.env["VIETQR_ACCOUNT_NO"] = prevAcc
+      if (prevKey === undefined) delete process.env["SEPAY_API_KEY"]
+      else process.env["SEPAY_API_KEY"] = prevKey
+    }
+  })
 })

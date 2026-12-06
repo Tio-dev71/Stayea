@@ -226,42 +226,9 @@ export function PaymentMethodsPage({ onNavigate }: PaymentMethodsPageProps) {
   function handleAddMethodSubmit(e: React.FormEvent) {
     e.preventDefault()
     if (addMethodType === "card") {
-      if (!newCardNumber || !newCardExpiry) {
-        showToast("Vui lòng điền đầy đủ thông tin thẻ.")
-        return
-      }
-      const last4 = newCardNumber.replaceAll(/\s/g, "").slice(-4) || "9999"
-      const newCard: SavedCreditCard = {
-        id: `card-${Date.now()}`,
-        cardType: newCardNumber.startsWith("4") ? "visa" : "mastercard",
-        cardNumberMasked: `•••• •••• •••• ${last4}`,
-        cardHolder: newCardHolder.toUpperCase(),
-        expiryDate: newCardExpiry,
-        isDefault: newCardIsDefault,
-        backgroundGradient: "from-[#0F172A] via-[#1E293B] to-[#334155]",
-      }
-
-      setCards((prev) => {
-        if (newCardIsDefault) {
-          return [newCard, ...prev.map((c) => ({ ...c, isDefault: false }))]
-        }
-        return [...prev, newCard]
-      })
-
-      stayeaApi.addPaymentMethod({
-        type: "credit_card",
-        brand: newCardNumber.startsWith("4") ? "visa" : "mastercard",
-        title: `${newCardNumber.startsWith("4") ? "Visa" : "Mastercard"} kết thúc ${last4}`,
-        isDefault: newCardIsDefault,
-        details: {
-          cardNumber: newCardNumber,
-          maskedCard: `•••• •••• •••• ${last4}`,
-          cardHolder: newCardHolder.toUpperCase(),
-          expiry: newCardExpiry,
-        },
-      }).catch(() => {})
-
-      showToast("Đã thêm thẻ thanh toán mới thành công!")
+      // PCI-DSS compliance: never send raw credit card PANs over JSON.
+      showToast("Để bảo mật chuẩn PCI-DSS, STAYEA hiện hỗ trợ thanh toán qua SePay VietQR hoặc liên kết Tài khoản ngân hàng.")
+      return
     } else {
       if (!newBankAccNumber) {
         showToast("Vui lòng nhập số tài khoản ngân hàng.")

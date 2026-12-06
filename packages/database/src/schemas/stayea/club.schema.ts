@@ -34,6 +34,7 @@ export const stayeaClubProfilesTable = pgTable(
   },
   (table) => [
     uniqueIndex("stayea_club_profiles_user_idx").on(table.userId),
+    uniqueIndex("stayea_club_profiles_card_code_idx").on(table.cardCode),
     index("stayea_club_profiles_tier_idx").on(table.tier),
   ]
 )

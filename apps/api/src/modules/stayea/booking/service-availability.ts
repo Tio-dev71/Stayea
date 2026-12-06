@@ -81,7 +81,9 @@ export async function occupiedUnits(
       and(
         eq(partnerOrdersTable.serviceId, id),
         isNull(partnerOrdersTable.bookingId),
-        notInArray(partnerOrdersTable.status, ['cancelled', 'partner_rejected']),
+        // Exclude unapproved public draft orders (pending_admin) so unauthenticated callers
+        // cannot lock out supply indefinitely before Admin approval.
+        notInArray(partnerOrdersTable.status, ['pending_admin', 'cancelled', 'partner_rejected']),
         lte(partnerOrdersTable.startDate, last),
         sql`coalesce(${partnerOrdersTable.endDate}, ${partnerOrdersTable.startDate}) >= ${first}`,
       ),

@@ -18,6 +18,7 @@ export interface BookingVoucherData {
   serviceType: string
   customerName: string
   customerEmail: string
+  customerUserId?: string
   customerPhone: string
   startDate: string
   endDate?: string
@@ -25,6 +26,15 @@ export interface BookingVoucherData {
   paymentMethod: string
   transactionId?: string
   checkInInstructions?: string
+}
+
+function escapeHtml(raw: unknown): string {
+  return String(raw ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;")
 }
 
 export interface PartnerOrderAlertData {
@@ -292,23 +302,35 @@ export class StayeaNotificationService {
       `[Voucher Generator] Generating confirmed booking voucher for code: ${voucher.bookingCode} -> ${voucher.customerEmail}`
     )
 
-    // Store in-app notification for the customer
-    if (voucher.customerEmail) {
+    // Store in-app notification for the customer (prefer authenticated userId so reader queries match)
+    const customerRecipientId =
+      voucher.customerUserId && !voucher.customerUserId.startsWith("guest_")
+        ? voucher.customerUserId
+        : voucher.customerEmail
+    if (customerRecipientId) {
       try {
         await this.createNotification(null, "STAYEA Concierge", {
           recipientType: "user",
-          recipientId: voucher.customerEmail,
+          recipientId: customerRecipientId,
           title: `Xác nhận đơn đặt dịch vụ: ${voucher.bookingCode}`,
           message: `Dịch vụ "${voucher.serviceTitle}" đã được xác nhận và giữ chỗ thành công. Tổng tiền: ${formattedAmount}. Quý khách vui lòng lưu mã voucher khi nhận phòng/xe.`,
           type: "order",
           priority: "high",
-          actionUrl: `/profile`,
+          actionUrl: `/bookings`,
           metadata: { bookingCode: voucher.bookingCode },
         })
       } catch (err: any) {
         this.logger.warn(`Failed to save customer notification: ${err.message}`)
       }
     }
+
+    const safeBookingCode = escapeHtml(voucher.bookingCode)
+    const safeServiceTitle = escapeHtml(voucher.serviceTitle)
+    const safeCustomerName = escapeHtml(voucher.customerName)
+    const safeCustomerPhone = escapeHtml(voucher.customerPhone)
+    const safeStartDate = escapeHtml(voucher.startDate)
+    const safeEndDate = voucher.endDate ? ` — ${escapeHtml(voucher.endDate)}` : ""
+    const safePaymentMethod = escapeHtml(voucher.paymentMethod.toUpperCase())
 
     const htmlVoucher = `
       <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #e2e8f0; border-radius: 16px; overflow: hidden; background: #ffffff;">
@@ -319,35 +341,35 @@ export class StayeaNotificationService {
         <div style="padding: 24px; color: #1e293b;">
           <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 12px; padding: 16px; margin-bottom: 20px; text-align: center;">
             <span style="color: #166534; font-weight: bold; font-size: 14px;">THANH TOÁN THÀNH CÔNG — ĐÃ XÁC NHẬN GIỮ CHỖ</span>
-            <div style="font-size: 22px; font-weight: 800; color: #1b7a4e; margin-top: 4px;">MÃ ĐẶT: ${voucher.bookingCode}</div>
+            <div style="font-size: 22px; font-weight: 800; color: #1b7a4e; margin-top: 4px;">MÃ ĐẶT: ${safeBookingCode}</div>
           </div>
 
           <table style="width: 100%; border-collapse: collapse; font-size: 14px; line-height: 1.6;">
             <tr>
               <td style="padding: 8px 0; color: #64748b;">Dịch vụ:</td>
-              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${voucher.serviceTitle}</td>
+              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${safeServiceTitle}</td>
             </tr>
             <tr>
               <td style="padding: 8px 0; color: #64748b;">Khách hàng:</td>
-              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${voucher.customerName} (${voucher.customerPhone})</td>
+              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${safeCustomerName} (${safeCustomerPhone})</td>
             </tr>
             <tr>
               <td style="padding: 8px 0; color: #64748b;">Thời gian:</td>
-              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${voucher.startDate}${voucher.endDate ? ` — ${voucher.endDate}` : ""}</td>
+              <td style="padding: 8px 0; font-weight: bold; text-align: right;">${safeStartDate}${safeEndDate}</td>
             </tr>
             <tr>
               <td style="padding: 8px 0; color: #64748b;">Tổng thanh toán:</td>
-              <td style="padding: 8px 0; font-weight: bold; font-size: 16px; color: #1b7a4e; text-align: right;">${formattedAmount}</td>
+              <td style="padding: 8px 0; font-weight: bold; font-size: 16px; color: #1b7a4e; text-align: right;">${escapeHtml(formattedAmount)}</td>
             </tr>
             <tr>
               <td style="padding: 8px 0; color: #64748b;">Hình thức:</td>
-              <td style="padding: 8px 0; text-align: right;">${voucher.paymentMethod.toUpperCase()}</td>
+              <td style="padding: 8px 0; text-align: right;">${safePaymentMethod}</td>
             </tr>
           </table>
 
           <div style="margin-top: 24px; padding: 16px; background: #f8fafc; border-radius: 12px; font-size: 13px; color: #475569;">
             <p style="margin: 0 0 8px; font-weight: bold; color: #0f172a;">Hướng Dẫn Nhận Phòng / Dịch Vụ:</p>
-            <p style="margin: 0 0 4px;">• Quý khách vui lòng xuất trình mã đặt chỗ <strong>${voucher.bookingCode}</strong> hoặc hình ảnh voucher này cho quản gia/tài xế khi nhận phòng hoặc lên xe.</p>
+            <p style="margin: 0 0 4px;">• Quý khách vui lòng xuất trình mã đặt chỗ <strong>${safeBookingCode}</strong> hoặc hình ảnh voucher này cho quản gia/tài xế khi nhận phòng hoặc lên xe.</p>
             <p style="margin: 0;">• Hotline Hỗ Trợ 24/7 của STAYEA Concierge: <strong>0921 724 444</strong> • Email: <strong>concierge@stayea.com</strong></p>
           </div>
         </div>
@@ -419,6 +441,7 @@ export class StayeaNotificationService {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ chat_id: chatId, text: message }),
+          signal: AbortSignal.timeout(5000),
         })
       } catch (err: any) {
         this.logger.warn(`Failed to dispatch Telegram message: ${err.message}`)

@@ -222,6 +222,17 @@ export const partnerOrdersTable = pgTable(
     index("stayea_partner_orders_partner_idx").on(table.partnerId),
     index("stayea_partner_orders_status_idx").on(table.status),
     index("stayea_partner_orders_created_idx").on(table.createdAt),
+    index("stayea_partner_orders_booking_idx").on(table.bookingId),
+    index("stayea_partner_orders_service_status_idx").on(
+      table.serviceId,
+      table.status,
+      table.startDate
+    ),
+    index("stayea_partner_orders_partner_status_created_idx").on(
+      table.partnerId,
+      table.status,
+      table.createdAt
+    ),
   ]
 )
 

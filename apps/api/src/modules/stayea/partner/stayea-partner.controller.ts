@@ -44,7 +44,11 @@ export class StayeaPartnerController {
     summary: "AI Agent or Customer creates draft order for Admin review (Status: pending_admin)",
   })
   async createDraftOrder(@Body() dto: CreateDraftOrderDto) {
-    return this.partnerService.createDraftOrder(dto)
+    // Public draft endpoint can never spoof admin_manual source
+    return this.partnerService.createDraftOrder({
+      ...dto,
+      source: dto.source === "ai_agent" ? "ai_agent" : "direct_customer",
+    })
   }
 
   @Public()

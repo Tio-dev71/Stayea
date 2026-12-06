@@ -52,7 +52,7 @@ async function tryRefreshSessionCookie(): Promise<boolean> {
     try {
       const refreshToken = getRefreshToken()
       if (!refreshToken) return false
-      const res = await fetch("/api/auth/refresh", {
+      const res = await fetch("/api/auth/refresh-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "include",

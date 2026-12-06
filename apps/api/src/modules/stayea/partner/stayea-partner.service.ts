@@ -189,22 +189,39 @@ export class StayeaPartnerService implements OnModuleInit {
   }
 
   async syncAllExistingPartnerServices() {
+    let lockAcquired = false
     try {
-      const services = await this.db
-        .select()
-        .from(partnerServicesTable)
-        .where(eq(partnerServicesTable.status, "active"))
+      // Only one PM2 worker runs startup catalog sync at a time to avoid 4-worker lock contention
+      if (typeof (this.db as any).execute === "function") {
+        const lockRes = await this.db.execute(
+          sql`SELECT pg_try_advisory_lock(hashtextextended('boot:sync-partner-catalog', 0)) AS acquired`
+        )
+        lockAcquired = Boolean((lockRes as any)?.rows?.[0]?.acquired)
+        if (!lockAcquired) {
+          return
+        }
+      }
 
-      for (const s of services) {
-        let hostName = "Đối tác STAYEA"
-        try {
-          const [p] = await this.db
-            .select()
-            .from(partnerProfilesTable)
-            .where(eq(partnerProfilesTable.id, s.partnerId))
-            .limit(1)
-          if (p) hostName = p.contactName || p.businessName
-        } catch {}
+      // Strictly join approved partners so suspended/rejected partners are NEVER re-published on API restart
+      const rows = await this.db
+        .select({
+          service: partnerServicesTable,
+          partner: partnerProfilesTable,
+        })
+        .from(partnerServicesTable)
+        .innerJoin(
+          partnerProfilesTable,
+          eq(partnerServicesTable.partnerId, partnerProfilesTable.id)
+        )
+        .where(
+          and(
+            eq(partnerServicesTable.status, "active"),
+            eq(partnerProfilesTable.status, "approved")
+          )
+        )
+
+      for (const { service: s, partner: p } of rows) {
+        const hostName = p.contactName || p.businessName || "Đối tác STAYEA"
 
         await this.syncServiceToCatalog(s, hostName)
 
@@ -245,9 +262,15 @@ export class StayeaPartnerService implements OnModuleInit {
           }
         } catch {}
       }
-      console.log(`[StayeaPartnerService] Synced ${services.length} active partner services to catalog tables.`)
+      console.log(`[StayeaPartnerService] Synced ${rows.length} active approved-partner services to catalog tables.`)
     } catch (err) {
       console.error("[StayeaPartnerService] Error syncing existing services:", err)
+    } finally {
+      if (lockAcquired && typeof (this.db as any).execute === "function") {
+        await this.db
+          .execute(sql`SELECT pg_advisory_unlock(hashtextextended('boot:sync-partner-catalog', 0))`)
+          .catch(() => {})
+      }
     }
   }
 

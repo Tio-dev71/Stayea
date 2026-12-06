@@ -1,4 +1,4 @@
-import { Global, Module } from '@nestjs/common'
+import { Global, Inject, Module, Optional } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 
 import { DB_TOKEN } from './db.port.js'
@@ -6,7 +6,8 @@ import { createDrizzleInstance } from './db.provider.js'
 
 import type { DrizzleAsyncOptions } from './db.port.js'
 import type { Env } from '@/app/config/env.schema'
-import type { DynamicModule } from '@nestjs/common'
+import type { DynamicModule, OnApplicationShutdown } from '@nestjs/common'
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres'
 
 /**
  * Drizzle database module
@@ -17,7 +18,20 @@ import type { DynamicModule } from '@nestjs/common'
  */
 @Global() // @global-approved: 数据库连接，所有 context 的 repository 都依赖
 @Module({})
-export class DrizzleModule {
+export class DrizzleModule implements OnApplicationShutdown {
+  constructor(
+    @Optional()
+    @Inject(DB_TOKEN)
+    private readonly db?: NodePgDatabase<Record<string, unknown>> & {
+      $client?: { end?: () => Promise<void> }
+    },
+  ) {}
+
+  async onApplicationShutdown() {
+    if (this.db?.$client?.end) {
+      await this.db.$client.end()
+    }
+  }
   /**
    * Create the global database connection using the default ConfigService.
    * Should be called once in AppModule.

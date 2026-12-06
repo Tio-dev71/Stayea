@@ -106,10 +106,18 @@ export function AdminOrderApprovalQueue({
   }
 
   const handleRejectOrder = async (orderId: string) => {
+    const reason =
+      typeof window !== "undefined"
+        ? window.prompt(
+            "Nhập lý do từ chối / hủy đơn hàng này:",
+            "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
+          )
+        : "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
+    if (reason === null) return
     try {
       await stayeaApi.adminRejectOrder(
         orderId,
-        "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
+        reason.trim() || "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
       )
       setOrders((prev) =>
         prev.map((o) =>

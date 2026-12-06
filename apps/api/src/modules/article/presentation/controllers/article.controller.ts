@@ -27,11 +27,13 @@ import {
 } from '@/modules/article/presentation/dtos/article-response.dto'
 import { CreateArticleDto } from '@/modules/article/presentation/dtos/create-article.dto'
 import { UpdateArticleDto } from '@/modules/article/presentation/dtos/update-article.dto'
+import { Roles } from '@/shared-kernel/infrastructure/decorators/roles.decorator'
 import { UseEnvelope } from '@/shared-kernel/infrastructure/decorators/use-envelope.decorator'
 import { ErrorCode } from '@/shared-kernel/infrastructure/enums/error-code'
 
 @ApiTags('articles')
 @Controller('articles')
+@Roles('ADMIN')
 export class ArticleController {
   constructor(private readonly articleService: ArticleService) {}
 

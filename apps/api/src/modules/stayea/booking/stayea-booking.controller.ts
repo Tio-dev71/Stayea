@@ -61,6 +61,7 @@ export class StayeaBookingController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @Post()
   @ApiOperation({ summary: "Create a new booking (stay, flight, tour, combo)" })
   async create(

@@ -34,23 +34,8 @@ export function AddPaymentMethodPage({ onNavigate }: AddPaymentMethodPageProps) 
   async function handleSubmit(data: NewPaymentMethodPayload) {
     try {
       if (data.type === "card") {
-        const cleanNumber = (data.cardNumber || "").replaceAll(/\s/g, "")
-        const last4 = cleanNumber.slice(-4) || "8888"
-        await stayeaApi.addPaymentMethod({
-          type: "credit_card",
-          brand: data.cardBrand || "visa",
-          title: `${(data.cardBrand || "Visa").toUpperCase()} •••• ${last4}`,
-          isDefault: Boolean(data.isDefault),
-          details: {
-            cardNumber: cleanNumber,
-            maskedCard: `•••• •••• •••• ${last4}`,
-            cardHolder: data.cardHolder,
-            expiry: data.cardExpiry,
-            country: data.country,
-            billingAddress: data.billingAddress,
-          },
-        })
-        showToast(`Đã thêm thẻ ${data.cardBrand?.toUpperCase() || "mới"} thành công!`)
+        showToast("Để bảo mật chuẩn PCI-DSS, STAYEA không thu thập số thẻ trực tiếp. Vui lòng dùng SePay VietQR hoặc liên kết Tài khoản ngân hàng.")
+        return
       } else if (data.type === "bank") {
         const last4 = (data.bankAccountNumber || "").slice(-4) || "8888"
         await stayeaApi.addPaymentMethod({

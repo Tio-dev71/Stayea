@@ -41,7 +41,7 @@ export function AuthPage({
             if (typeof window !== "undefined") {
               const params = new URLSearchParams(window.location.search)
               const redirectTo = params.get("redirectTo")
-              if (redirectTo && redirectTo.startsWith("/") && !redirectTo.startsWith("//")) {
+              if (redirectTo && /^\/(?![/\\])/.test(redirectTo)) {
                 window.location.href = redirectTo
                 return
               }

@@ -22,7 +22,7 @@ import {
 } from "@workspace/database"
 import crypto from "node:crypto"
 import dayjs from "dayjs"
-import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm"
+import { and, desc, eq, inArray, ne, notInArray, or, sql } from "drizzle-orm"
 
 import { DB_TOKEN } from "@/app/database/db.port"
 import { ErrorCode } from "@/shared-kernel/infrastructure/enums/error-code"
@@ -61,44 +61,64 @@ export class StayeaPaymentService {
   }
 
   /**
-   * Add a new payment method with secure PCI-compliant masking
+   * Add a new payment method (PCI-DSS safe: rejects raw credit/debit card PANs; supports bank/wallet only)
    */
   async addPaymentMethod(userId: string, dto: CreatePaymentMethodDto) {
-    if (dto.isDefault) {
-      await this.db
-        .update(stayeaPaymentMethodsTable)
-        .set({ isDefault: false })
-        .where(eq(stayeaPaymentMethodsTable.userId, userId))
+    const details = dto.details ?? {}
+    const rawCard = details.cardNumber?.replaceAll(/\s+/g, "") || ""
+    if (
+      (String(dto.type) === "credit_card" || String(dto.type) === "debit_card") &&
+      rawCard.length > 4
+    ) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message:
+          "STAYEA không thu thập số thẻ tín dụng trực tiếp vì tiêu chuẩn bảo mật PCI-DSS. Vui lòng thanh toán qua SePay VietQR hoặc lưu tài khoản ngân hàng.",
+      })
     }
 
-    const details = dto.details ?? {}
-    const rawCard = details.cardNumber?.replaceAll(" ", "") || ""
-    const maskedCard = rawCard.length >= 4 ? `•••• ${rawCard.slice(-4)}` : "•••• 8899"
-    const rawAcc = details.accountNumber?.replaceAll(" ", "") || ""
+    const maskedCard = rawCard.length === 4 ? `•••• ${rawCard}` : undefined
+    const rawAcc = details.accountNumber?.replaceAll(/\s+/g, "") || ""
     const maskedAcc = rawAcc.length >= 4 ? `•••• ${rawAcc.slice(-4)}` : undefined
+    const rawPhone = details.phoneNumber?.replaceAll(/\s+/g, "") || ""
+    const maskedPhone = rawPhone.length >= 4 ? `•••• ${rawPhone.slice(-4)}` : undefined
 
-    const [created] = await this.db
-      .insert(stayeaPaymentMethodsTable)
-      .values({
-        id: `pm-${crypto.randomUUID()}`,
-        userId,
-        type: dto.type,
-        brand: dto.brand.toLowerCase(),
-        title: dto.title,
-        isDefault: dto.isDefault ?? false,
-        details: {
-          cardHolder: details.cardHolder,
-          cardNumberMasked: maskedCard,
-          expDate: details.expDate,
-          bankName: details.bankName,
-          accountNumberMasked: maskedAcc,
-          walletProvider: details.walletProvider,
-          phoneNumberMasked: details.phoneNumber,
-        },
-      })
-      .returning()
+    const runInsert = async (tx: DrizzleDb) => {
+      if (dto.isDefault) {
+        await tx
+          .update(stayeaPaymentMethodsTable)
+          .set({ isDefault: false })
+          .where(eq(stayeaPaymentMethodsTable.userId, userId))
+      }
 
-    return created
+      const [created] = await tx
+        .insert(stayeaPaymentMethodsTable)
+        .values({
+          id: `pm-${crypto.randomUUID()}`,
+          userId,
+          type: dto.type,
+          brand: dto.brand.toLowerCase(),
+          title: dto.title,
+          isDefault: dto.isDefault ?? false,
+          details: {
+            cardHolder: details.cardHolder,
+            cardNumberMasked: maskedCard,
+            expDate: details.expDate,
+            bankName: details.bankName,
+            accountNumberMasked: maskedAcc,
+            walletProvider: details.walletProvider,
+            phoneNumberMasked: maskedPhone,
+          },
+        })
+        .returning()
+
+      return created
+    }
+
+    if (typeof (this.db as any).transaction === "function") {
+      return this.db.transaction(async (tx) => runInsert(tx as unknown as DrizzleDb))
+    }
+    return runInsert(this.db)
   }
 
   /**
@@ -204,34 +224,74 @@ export class StayeaPaymentService {
           ? "success"
           : "failed"
 
-    const [updated] = await this.db
-      .update(stayeaPaymentTransactionsTable)
-      .set({
-        status: nextStatus,
-        gatewayResponse: {
-          ...(existing.gatewayResponse || {}),
-          reconciliationRequired: false,
-          reconciliationResolved: true,
-          reconciliationResolution: dto.resolution,
-          reconciliationNote: dto.note?.trim() || null,
-          reconciliationResolvedBy: adminUserId,
-          reconciliationResolvedAt: new Date().toISOString(),
-        },
-      })
-      .where(
-        and(
-          eq(stayeaPaymentTransactionsTable.id, existing.id),
-          eq(stayeaPaymentTransactionsTable.status, "pending")
+    const runResolve = async (tx: DrizzleDb) => {
+      const [updated] = await tx
+        .update(stayeaPaymentTransactionsTable)
+        .set({
+          status: nextStatus,
+          gatewayResponse: {
+            ...(existing.gatewayResponse || {}),
+            reconciliationRequired: false,
+            reconciliationResolved: true,
+            reconciliationResolution: dto.resolution,
+            reconciliationNote: dto.note?.trim() || null,
+            reconciliationResolvedBy: adminUserId,
+            reconciliationResolvedAt: new Date().toISOString(),
+          },
+        })
+        .where(
+          and(
+            eq(stayeaPaymentTransactionsTable.id, existing.id),
+            eq(stayeaPaymentTransactionsTable.status, "pending")
+          )
         )
-      )
-      .returning()
+        .returning()
 
-    if (!updated) {
-      throw new NotFoundException({
-        code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: "Giao dịch đối soát đã được xử lý trước đó.",
-      })
+      if (!updated) {
+        throw new NotFoundException({
+          code: ErrorCode.RESOURCE_NOT_FOUND,
+          message: "Giao dịch đối soát đã được xử lý trước đó.",
+        })
+      }
+
+      // When Admin applies a reconciled receipt, atomically confirm the booking & dispatch partner order
+      if (dto.resolution === "applied" && updated.bookingId) {
+        await tx
+          .update(stayeaBookingsTable)
+          .set({
+            status: "confirmed",
+            paymentStatus: "paid",
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(stayeaBookingsTable.id, updated.bookingId),
+              ne(stayeaBookingsTable.paymentStatus, "paid")
+            )
+          )
+
+        await tx
+          .update(partnerOrdersTable)
+          .set({
+            status: "sent_to_partner",
+            updatedAt: new Date(),
+            adminNotes: `Đã đối soát và áp dụng thanh toán thủ công bởi Admin (${dto.note?.trim() || "không ghi chú"})`,
+          })
+          .where(
+            and(
+              eq(partnerOrdersTable.bookingId, updated.bookingId),
+              inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])
+            )
+          )
+      }
+
+      return updated
     }
+
+    const updated =
+      typeof (this.db as any).transaction === "function"
+        ? await this.db.transaction(async (tx) => runResolve(tx as unknown as DrizzleDb))
+        : await runResolve(this.db)
 
     this.eventEmitter?.emit("stayea.payment.updated", {
       transactionId: updated.id,
@@ -585,12 +645,12 @@ export class StayeaPaymentService {
       throw new BadRequestException("Thông tin tiền vào không hợp lệ.")
     }
 
-    // 2b. Ensure transfer arrived in the configured Stayea collection account when accountNumber is provided
+    // 2b. Ensure transfer arrived in the configured Stayea collection account
     const expectedAccount = (process.env["VIETQR_ACCOUNT_NO"] || "").replace(/[\s.-]/g, "")
     const incomingAccount = String(payload?.accountNumber || "").replace(/[\s.-]/g, "")
-    if (expectedAccount && incomingAccount && incomingAccount !== expectedAccount) {
+    if (expectedAccount && incomingAccount !== expectedAccount) {
       this.logger.warn(
-        `[SePay Webhook] Ignored transfer for mismatched account=${incomingAccount} (expected=${expectedAccount})`
+        `[SePay Webhook] Ignored transfer for mismatched/missing account=${incomingAccount || "missing"} (expected=${expectedAccount})`
       )
       return {
         success: true,
@@ -988,7 +1048,21 @@ export class StayeaPaymentService {
       })
     }
 
+    if (!Number.isSafeInteger(dto.amount) || dto.amount < 100_000) {
+      throw new BadRequestException({
+        code: ErrorCode.BAD_REQUEST,
+        message: "Số tiền yêu cầu quyết toán phải là số nguyên tối thiểu 100,000 VND",
+      })
+    }
+
     const executePayout = async (tx: DrizzleDb) => {
+      // Serialize concurrent payout requests per partner to prevent double-withdrawal under READ COMMITTED
+      if (typeof (tx as any).execute === "function") {
+        await tx.execute(
+          sql`SELECT pg_advisory_xact_lock(hashtextextended(${`payout:${partner.id}`}, 0))`
+        )
+      }
+
       // Calculate cleared balance strictly from completed orders (aligned with overview)
       const completedOrders = await tx
         .select()
@@ -1201,39 +1275,64 @@ export class StayeaPaymentService {
    * Admin updates payout status (e.g. approve, mark paid, reject)
    */
   async updatePayoutStatus(id: string, dto: AdminUpdatePayoutStatusDto) {
-    const [existing] = await this.db
-      .select()
-      .from(partnerPayoutRequestsTable)
-      .where(eq(partnerPayoutRequestsTable.id, id))
-      .limit(1)
+    const runUpdate = async (tx: DrizzleDb) => {
+      const existingQuery = tx
+        .select()
+        .from(partnerPayoutRequestsTable)
+        .where(eq(partnerPayoutRequestsTable.id, id))
+        .limit(1)
+      const [existing] =
+        typeof (existingQuery as any).for === "function"
+          ? await (existingQuery as any).for("update")
+          : await existingQuery
 
-    if (!existing) {
-      throw new NotFoundException({
-        code: ErrorCode.RESOURCE_NOT_FOUND,
-        message: `Không tìm thấy yêu cầu quyết toán ${id}`,
-      })
+      if (!existing) {
+        throw new NotFoundException({
+          code: ErrorCode.RESOURCE_NOT_FOUND,
+          message: `Không tìm thấy yêu cầu quyết toán ${id}`,
+        })
+      }
+
+      if (existing.status === "paid" || existing.status === "rejected") {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: `Yêu cầu quyết toán đã ở trạng thái cuối (${existing.status}), không thể thay đổi`,
+        })
+      }
+
+      const [updated] = await tx
+        .update(partnerPayoutRequestsTable)
+        .set({
+          status: dto.status,
+          adminNotes: dto.adminNotes ?? existing.adminNotes,
+          transactionRef: dto.transactionRef ?? existing.transactionRef,
+          processedAt: ["paid", "rejected"].includes(dto.status)
+            ? new Date()
+            : existing.processedAt,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(partnerPayoutRequestsTable.id, id),
+            notInArray(partnerPayoutRequestsTable.status, ["paid", "rejected"])
+          )
+        )
+        .returning()
+
+      if (!updated) {
+        throw new BadRequestException({
+          code: ErrorCode.BAD_REQUEST,
+          message: "Yêu cầu quyết toán đã được xử lý trước đó.",
+        })
+      }
+
+      return updated
     }
 
-    if (existing.status === "paid" || existing.status === "rejected") {
-      throw new BadRequestException({
-        code: ErrorCode.BAD_REQUEST,
-        message: `Yêu cầu quyết toán đã ở trạng thái cuối (${existing.status}), không thể thay đổi`,
-      })
-    }
-
-    const [updated] = await this.db
-      .update(partnerPayoutRequestsTable)
-      .set({
-        status: dto.status,
-        adminNotes: dto.adminNotes ?? existing.adminNotes,
-        transactionRef: dto.transactionRef ?? existing.transactionRef,
-        processedAt: ["paid", "rejected"].includes(dto.status)
-          ? new Date()
-          : existing.processedAt,
-        updatedAt: new Date(),
-      })
-      .where(eq(partnerPayoutRequestsTable.id, id))
-      .returning()
+    const updated =
+      typeof (this.db as any).transaction === "function"
+        ? await this.db.transaction(async (tx) => runUpdate(tx as unknown as DrizzleDb))
+        : await runUpdate(this.db)
 
     if (this.notificationService && updated) {
       this.notificationService
@@ -1273,6 +1372,7 @@ export class StayeaPaymentService {
         serviceType: booking.bookingType || "stay",
         customerName,
         customerEmail,
+        customerUserId: booking.userId,
         customerPhone,
         startDate,
         endDate,
@@ -1284,7 +1384,12 @@ export class StayeaPaymentService {
       const [order] = await this.db
         .select()
         .from(partnerOrdersTable)
-        .where(and(eq(partnerOrdersTable.bookingId, booking.id), inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved"])))
+        .where(
+          and(
+            eq(partnerOrdersTable.bookingId, booking.id),
+            inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved", "sent_to_partner"])
+          )
+        )
         .limit(1)
 
       if (order && order.partnerId) {

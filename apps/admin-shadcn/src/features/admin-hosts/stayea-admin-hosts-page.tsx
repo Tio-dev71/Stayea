@@ -383,8 +383,16 @@ export function StayeaAdminHostsPage({
                 <LiveStatusPill status={realtimeStatus} />
                 <button
                   type="button"
-                  onClick={() => router.push("/hub")}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#0c3b40] border border-emerald-300/80 text-xs sm:text-sm font-semibold shadow-xs transition-all cursor-pointer"
+                  onClick={() => {
+                    const hubUrl =
+                      typeof window !== "undefined" &&
+                      window.location.hostname.endsWith("stayea.com")
+                        ? "https://hub.stayea.com"
+                        : "/hub"
+                    window.open(hubUrl, "_blank", "noopener,noreferrer")
+                  }}
+                  title="Mở Cổng Đối Tác trong tab mới (cần đăng nhập tài khoản Đối tác)"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-[#0c3b40] border border-emerald-300/80 text-xs sm:text-sm font-semibold shadow-xs transition-colors cursor-pointer"
                 >
                   <Building2 className="w-4 h-4 text-emerald-700" />
                   <span>Mở Cổng Đối Tác (Partner Hub)</span>
@@ -527,22 +535,32 @@ export function StayeaAdminHostsPage({
                       if (action === "view" || action === "contract" || action === "commission") {
                         handleOpenKycModal(host)
                       } else if (action === "suspend") {
+                        const nextStatus = host.status === "paused" ? "approved" : "suspended"
+                        const confirmMsg =
+                          nextStatus === "suspended"
+                            ? `Xác nhận tạm dừng hợp tác với đối tác "${host.name}"? Các dịch vụ đang mở bán của đối tác sẽ tạm ẩn khỏi trang khách.`
+                            : `Xác nhận kích hoạt lại đối tác "${host.name}"?`
+                        if (typeof window !== "undefined" && !window.confirm(confirmMsg)) {
+                          return
+                        }
                         try {
-                          await stayeaApi.adminUpdatePartnerStatus(
-                            host.id,
-                            host.status === "paused" ? "approved" : "suspended"
-                          )
+                          const ok = await stayeaApi.adminUpdatePartnerStatus(host.id, nextStatus)
+                          if (!ok) {
+                            toast.error("Không thể cập nhật trạng thái đối tác. Vui lòng thử lại.")
+                            return
+                          }
                         } catch {
-                          // ignore
+                          toast.error("Lỗi kết nối khi cập nhật trạng thái đối tác.")
+                          return
                         }
                         setLivePartners((prev) =>
                           prev.map((h) =>
                             h.id === host.id
                               ? {
                                 ...h,
-                                status: h.status === "paused" ? "active" : "paused",
+                                status: nextStatus === "approved" ? "active" : "paused",
                                 statusLabel:
-                                  h.status === "paused"
+                                  nextStatus === "approved"
                                     ? "Đang hoạt động"
                                     : "Tạm dừng",
                               }
@@ -550,7 +568,7 @@ export function StayeaAdminHostsPage({
                           )
                         )
                         toast.warning(
-                          host.status === "paused"
+                          nextStatus === "approved"
                             ? `Đã kích hoạt lại đối tác: ${host.name}`
                             : `Tạm dừng hợp tác với: ${host.name}`
                         )

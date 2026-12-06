@@ -1,5 +1,6 @@
 import { Body, Controller, Get, HttpCode, Post, Request } from '@nestjs/common'
 import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from '@nestjs/swagger'
+import { Throttle } from '@nestjs/throttler'
 
 import { AuthService } from '@/modules/auth/application/services/auth.service'
 import { LoginDto, LoginResponseDto } from '@/modules/auth/presentation/dtos/login.dto'
@@ -31,6 +32,7 @@ export class AuthController {
   @Post('register')
   @HttpCode(201)
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'Register a new user' })
   @ApiResponse({ status: 201, type: RegisterResponseDto })
   async register(@Body() dto: RegisterDto): Promise<RegisterResponseDto> {
@@ -40,6 +42,7 @@ export class AuthController {
   @Post('login')
   @HttpCode(200)
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @ApiOperation({ summary: 'User login' })
   @ApiResponse({ status: 200, type: LoginResponseDto })
   async login(
@@ -66,6 +69,7 @@ export class AuthController {
   @Post('refresh-token')
   @HttpCode(200)
   @Public()
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @ApiOperation({
     summary: 'Refresh access token',
     description:

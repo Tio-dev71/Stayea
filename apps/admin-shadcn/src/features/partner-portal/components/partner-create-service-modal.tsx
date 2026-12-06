@@ -209,32 +209,10 @@ export function PartnerCreateServiceModal({
         if (uploadedUrl) {
           newAddedUrls.push(uploadedUrl)
         } else {
-          // Read local base64 fallback
-          await new Promise<void>((resolve) => {
-            const reader = new FileReader()
-            reader.onload = () => {
-              if (typeof reader.result === "string") {
-                newAddedUrls.push(reader.result)
-              }
-              resolve()
-            }
-            reader.onerror = () => resolve()
-            reader.readAsDataURL(file)
-          })
+          toast.error(`Không thể tải ảnh "${file.name}" lên máy chủ. Vui lòng thử lại.`)
         }
       } catch {
-        // Fallback
-        await new Promise<void>((resolve) => {
-          const reader = new FileReader()
-          reader.onload = () => {
-            if (typeof reader.result === "string") {
-              newAddedUrls.push(reader.result)
-            }
-            resolve()
-          }
-          reader.onerror = () => resolve()
-          reader.readAsDataURL(file)
-        })
+        toast.error(`Lỗi kết nối khi tải ảnh "${file.name}". Vui lòng thử lại.`)
       }
     }
 
@@ -314,7 +292,7 @@ export function PartnerCreateServiceModal({
     }
 
     if (isEditing && serviceToEdit && onUpdateService) {
-      await onUpdateService(serviceToEdit.id, {
+      const ok = await onUpdateService(serviceToEdit.id, {
         title,
         description,
         location,
@@ -324,24 +302,30 @@ export function PartnerCreateServiceModal({
         images,
         attributes,
       })
-      onClose()
+      if (ok !== false) {
+        onClose()
+      }
       return
     }
 
-    onSaveService({
-      serviceType,
-      title,
-      description,
-      location,
-      price,
-      originalPrice: originalPrice || undefined,
-      unit,
-      images,
-      attributes,
-      status: "active",
-    })
+    const saved = await Promise.resolve(
+      onSaveService({
+        serviceType,
+        title,
+        description,
+        location,
+        price,
+        originalPrice: originalPrice || undefined,
+        unit,
+        images,
+        attributes,
+        status: "active",
+      })
+    )
 
-    onClose()
+    if ((saved as unknown) !== false) {
+      onClose()
+    }
   }
 
   return (

@@ -206,4 +206,40 @@ describe("stayea booking service", () => {
 
     await expect(service.lookupPublicBooking("STA-202612-8888", "0999999999")).rejects.toThrow(NotFoundException)
   })
+
+  it("rejects 0 VND price tampering for package/flight/experience without valid DB catalog item", async () => {
+    const mockTx = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([]),
+    }
+    const mockDb = {
+      transaction: vi.fn().mockImplementation(async (cb) => cb(mockTx)),
+    }
+    const service = new StayeaBookingService(mockDb as any)
+
+    await expect(
+      service.createBooking("guest-tamper", {
+        bookingType: "package",
+        title: "Free Package Tamper",
+        destination: "Phú Quốc",
+        startDate: "2030-01-01",
+        endDate: "2030-01-03",
+        totalAmount: 0,
+        details: { packageId: "non-existent-pkg" },
+      })
+    ).rejects.toThrow(NotFoundException)
+
+    await expect(
+      service.createBooking("guest-tamper", {
+        bookingType: "flight",
+        title: "Free Flight Tamper",
+        destination: "Phú Quốc",
+        startDate: "2030-01-01",
+        endDate: "2030-01-01",
+        totalAmount: 0,
+      })
+    ).rejects.toThrow(BadRequestException)
+  })
 })

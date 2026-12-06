@@ -32,9 +32,10 @@ function getCookieDomains(): string[] {
 function setCookie(name: string, value: string): void {
   if (!isBrowser()) return
   const domains = getCookieDomains()
+  const secureAttr = window.location.protocol === 'https:' ? '; Secure' : ''
   // Set both domain-wide and host-only cookies with 7-day max-age
   for (const domainPart of domains) {
-    document.cookie = `${name}=${value}; path=/${domainPart}; max-age=604800; SameSite=Lax`
+    document.cookie = `${name}=${value}; path=/${domainPart}; max-age=604800; SameSite=Lax${secureAttr}`
   }
 }
 
@@ -91,6 +92,8 @@ export function removeToken(): void {
   if (!isBrowser()) return
   removeCookie(ACCESS_TOKEN_KEY)
   safeLocalStorageRemove('stayea_token')
+  safeLocalStorageRemove('token')
+  safeLocalStorageRemove('accessToken')
 }
 
 export function getRefreshToken(): string | null {
@@ -151,6 +154,7 @@ export function removeUser(): void {
   if (!isBrowser()) return
   removeCookie(USER_KEY)
   safeLocalStorageRemove('stayea_user')
+  safeLocalStorageRemove('user')
   safeLocalStorageRemove('stayea_auth_state')
   try {
     window.dispatchEvent(new CustomEvent('stayea-auth-change', { detail: null }))

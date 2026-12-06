@@ -29,11 +29,18 @@ async function bootstrap() {
 
   // Use nestjs-pino Logger
   app.useLogger(app.get(Logger))
+  app.disable('x-powered-by')
+  app.set('trust proxy', 1)
+  app.enableShutdownHooks()
 
   // Static file serving for uploaded files (support both /uploads and /api/uploads)
   const staticAssetOptions = {
-    setHeaders: (res: any) => {
+    setHeaders: (res: any, filePath?: string) => {
       res.setHeader('X-Content-Type-Options', 'nosniff')
+      if (filePath && filePath.toLowerCase().endsWith('.pdf')) {
+        res.setHeader('Content-Disposition', 'attachment')
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox")
+      }
     },
   }
   app.useStaticAssets('./uploads', { ...staticAssetOptions, prefix: '/uploads' })
@@ -57,11 +64,11 @@ async function bootstrap() {
     ],
   })
 
-  // Global exception filters (most specific to most generic)
+  // Global exception filters (NestJS evaluates in reverse order: register catch-all first, specific last)
   app.useGlobalFilters(
-    app.get(ThrottlerExceptionFilter),
-    app.get(ProblemDetailsFilter),
     app.get(AllExceptionsFilter),
+    app.get(ProblemDetailsFilter),
+    app.get(ThrottlerExceptionFilter),
   )
 
   // Global interceptors (in execution order)

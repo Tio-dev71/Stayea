@@ -211,9 +211,14 @@ export function StayeaAdminRevenuePage({
   const totalRevenueFormatted = revenueKpis.find((k) => k.id === "total-revenue")?.value || "0 ₫"
 
   const downloadOrders = (orders: RevenueOrderItem[]) => {
+    const safeCell = (raw: unknown) => {
+      let s = String(raw ?? "")
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+      return `"${s.replaceAll('"', '""')}"`
+    }
     const header = ["Mã đơn", "Giá trị đơn", "Trạng thái", "Hoa hồng đã ghi nhận (VND)"]
     const rows = orders.map(o => [o.orderCode, o.totalFormatted, o.statusLabel, String(o.commissionAmount)])
-    const csv = [header, ...rows].map(row => row.map(value => '"' + value.replaceAll('"', '""') + '"').join(",")).join("\r\n")
+    const csv = [header, ...rows].map(row => row.map(safeCell).join(",")).join("\r\n")
     const url = URL.createObjectURL(new Blob(["\ufeff", csv], { type: "text/csv;charset=utf-8" }))
     const link = document.createElement("a")
     link.href = url
@@ -238,6 +243,15 @@ export function StayeaAdminRevenuePage({
     id: string,
     resolution: "refunded" | "applied" | "dismissed"
   ) => {
+    const label =
+      resolution === "refunded"
+        ? "đánh dấu ĐÃ HOÀN TIỀN và đóng mục đối soát"
+        : resolution === "applied"
+          ? "ÁP DỤNG THANH TOÁN và xác nhận đơn"
+          : "đánh dấu ĐÃ XỬ LÝ và đóng mục đối soát"
+    if (typeof window !== "undefined" && !window.confirm(`Xác nhận ${label} cho giao dịch này?`)) {
+      return
+    }
     setResolvingReceiptId(id)
     try {
       const res = await stayeaApi.resolveReconciliationReceipt(id, { resolution })
@@ -312,7 +326,7 @@ export function StayeaAdminRevenuePage({
         </div>
 
         {/* Scrollable Main Content */}
-        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-7 py-6">
+        <main id="main-content" className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 lg:px-7 py-6">
           {/* Main 2-column Grid: Left Main (8.5 cols / ~72%) + Right Sidebar (3.5 cols / ~28%) */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* Left Column: Title Row + Filter Bar + 4 KPI Cards + Dual Charts + Table */}

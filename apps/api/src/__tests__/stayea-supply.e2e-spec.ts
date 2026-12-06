@@ -292,6 +292,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     const payment = new StayeaPaymentService(db)
     const wire = {
       referenceCode: crypto.randomUUID(),
+      accountNumber: process.env['VIETQR_ACCOUNT_NO'] || undefined,
       transferType: 'in',
       transferAmount: 1_280_000,
       content: 'STAYEA ' + one!.bookingCode,
@@ -490,6 +491,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     const payment = new StayeaPaymentService(db)
     const wire = {
       referenceCode: crypto.randomUUID(),
+      accountNumber: process.env['VIETQR_ACCOUNT_NO'] || undefined,
       transferType: 'in',
       transferAmount: Number(placed!.finalAmount),
       content: placed!.bookingCode.replaceAll('-', ''),

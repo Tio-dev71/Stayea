@@ -445,6 +445,14 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
                 <button
                   type="button"
                   onClick={async () => {
+                    if (
+                      typeof window !== "undefined" &&
+                      !window.confirm(
+                        `Xác nhận hủy đơn đặt "${selectedBookingDetail.title}"? Thao tác này không thể hoàn tác.`
+                      )
+                    ) {
+                      return
+                    }
                     const res = await stayeaApi.cancelBooking(String(selectedBookingDetail.id))
                     if (res.success) {
                       setLiveBookings((prev) =>

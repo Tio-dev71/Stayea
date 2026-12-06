@@ -57,6 +57,13 @@
       "when": 1796476877063,
       "tag": "0007_fleet_handover",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796534400000,
+      "tag": "0008_security_perf_indexes",
+      "breakpoints": true
     }
   ]
 }

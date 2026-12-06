@@ -738,49 +738,6 @@ class StayeaApiService {
   }
 
   /**
-   * Real Authentication: Social Login (Google, GitHub, Facebook)
-   */
-  async socialLogin(
-    provider: "google" | "github",
-    email: string,
-    name?: string,
-    avatarUrl?: string
-  ): Promise<{ success: boolean; user?: any; token?: string; error?: string }> {
-    try {
-      clearAllAuth()
-      const res = await fetch("/api/auth/oauth/social-login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ provider, email, name, avatarUrl }),
-      })
-      if (res.ok) {
-        const data = await res.json()
-        const token = data.accessToken || data.token
-        const refreshToken = data.refreshToken
-        const user = data.user
-        if (token) {
-          setToken(token)
-          if (refreshToken) setRefreshToken(refreshToken)
-          if (user) {
-            setUser({
-              id: user.id,
-              email: user.email,
-              name: user.name || user.displayName || name || "Thành viên",
-              displayName: user.displayName || null,
-              role: user.role || "USER",
-            })
-          }
-        }
-        return { success: true, user: data.user, token }
-      }
-      const err = await res.json().catch(() => ({}))
-      return { success: false, error: err.message || err.detail || "Đăng nhập mạng xã hội không thành công" }
-    } catch {
-      return { success: false, error: "Không thể kết nối đến máy chủ xác thực" }
-    }
-  }
-
-  /**
    * Update current user profile in backend database
    */
   async updateProfile(dto: { displayName?: string; bio?: string; avatarUrl?: string }): Promise<any | null> {

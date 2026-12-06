@@ -32,8 +32,8 @@ export class StayeaClubService {
       return existing
     }
 
-    // Initialize new profile for user
-    const randomCode = Math.floor(1000 + Math.random() * 9000)
+    // Initialize new profile for user with high-entropy unique cardCode
+    const randomCode = crypto.randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase()
     const cardCode = `STY-${randomCode}-VIP`
     const memberSince = dayjs().format("MM/YYYY")
 

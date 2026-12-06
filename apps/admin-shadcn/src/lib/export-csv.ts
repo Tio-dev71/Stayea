@@ -1,3 +1,12 @@
+function escapeCsvCell(value: unknown): string {
+  let str = String(value ?? "")
+  // Neutralize Excel/Sheets CSV formula injection (=, +, -, @, tab, CR)
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`
+  }
+  return `"${str.replace(/"/g, '""')}"`
+}
+
 /**
  * Export data to UTF-8 CSV with BOM for proper Vietnamese character rendering in Excel
  */
@@ -27,10 +36,8 @@ export function exportToCsv(
   }
 
   const csvContent = [
-    headers.map((h) => `"${h.replace(/"/g, '""')}"`).join(","),
-    ...rows.map((row) =>
-      row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")
-    ),
+    headers.map((h) => escapeCsvCell(h)).join(","),
+    ...rows.map((row) => row.map((cell) => escapeCsvCell(cell)).join(",")),
   ].join("\r\n")
 
   // Prepend UTF-8 BOM (\uFEFF)

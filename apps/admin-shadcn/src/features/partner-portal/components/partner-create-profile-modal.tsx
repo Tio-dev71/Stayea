@@ -82,34 +82,39 @@ export function PartnerCreateProfileModal({
                 bankName: bankName.trim(),
                 bankAccount: bankAccount.trim(),
                 bankAccountHolder: bankAccountHolder.trim().toUpperCase(),
-                commissionRate: 10,
-                status: "approved",
             }
 
             const res = await stayeaApi.registerPartner(dto)
-            const createdId = res?.id || `ptn_${Date.now()}`
-
-            const newProfile: PartnerProfileData = {
-                id: createdId,
-                userId: res?.userId || "",
-                businessName: dto.businessName,
-                businessType: dto.businessType,
-                contactName: dto.contactName,
-                phone: dto.phone,
-                email: dto.email,
-                address: dto.address,
-                city: dto.city,
-                bankName: dto.bankName,
-                bankAccount: dto.bankAccount,
-                bankAccountHolder: dto.bankAccountHolder,
-                status: "approved",
-                commissionRate: "10.00",
-                rating: "0.00",
-                totalOrders: 0,
+            if (!res?.id) {
+                toast.error("Không thể tạo hồ sơ cơ sở đối tác. Vui lòng thử lại.")
+                return
             }
 
-            toast.success("Tạo cơ sở đối tác thành công!", {
-                description: `Cơ sở ${newProfile.businessName} đã được kích hoạt.`,
+            const actualStatus = (res.status || "pending") as PartnerProfileData["status"]
+            const newProfile: PartnerProfileData = {
+                id: res.id,
+                userId: res.userId || "",
+                businessName: res.businessName || dto.businessName,
+                businessType: res.businessType || dto.businessType,
+                contactName: res.contactName || dto.contactName,
+                phone: res.phone || dto.phone,
+                email: res.email || dto.email,
+                address: res.address || dto.address,
+                city: res.city || dto.city,
+                bankName: res.bankName || dto.bankName,
+                bankAccount: res.bankAccount || dto.bankAccount,
+                bankAccountHolder: res.bankAccountHolder || dto.bankAccountHolder,
+                status: actualStatus,
+                commissionRate: res.commissionRate || "10.00",
+                rating: res.rating || "0.00",
+                totalOrders: res.totalOrders || 0,
+            }
+
+            toast.success("Gửi đăng ký cơ sở đối tác thành công!", {
+                description:
+                    actualStatus === "approved"
+                        ? `Cơ sở ${newProfile.businessName} đã được kích hoạt.`
+                        : `Hồ sơ cơ sở ${newProfile.businessName} đang chờ Admin STAYEA xác minh.`,
             })
             onSuccess(newProfile)
             onClose()

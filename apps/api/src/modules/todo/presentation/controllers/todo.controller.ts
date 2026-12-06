@@ -18,12 +18,14 @@ import {
   TodoResponseDto,
 } from '@/modules/todo/presentation/dtos/todo-response.dto'
 import { UpdateTodoDto } from '@/modules/todo/presentation/dtos/update-todo.dto'
+import { Roles } from '@/shared-kernel/infrastructure/decorators/roles.decorator'
 import { UseEnvelope } from '@/shared-kernel/infrastructure/decorators/use-envelope.decorator'
 
 import type { Todo } from '@workspace/database'
 
 @ApiTags('todos')
 @Controller('todos')
+@Roles('ADMIN')
 export class TodoController {
   constructor(private readonly todoService: TodoService) {}
 

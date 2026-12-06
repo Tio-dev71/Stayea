@@ -134,7 +134,11 @@ export function PartnerNotificationPopover({
         onSelectTab("payouts")
       } else if (item.actionUrl.includes("tab=services") && onSelectTab) {
         onSelectTab("services")
-      } else {
+      } else if (
+        item.actionUrl.startsWith("/") &&
+        !item.actionUrl.startsWith("//") &&
+        !item.actionUrl.startsWith("/\\")
+      ) {
         window.location.href = item.actionUrl
       }
     } else if (item.type === "order" && onSelectTab) {

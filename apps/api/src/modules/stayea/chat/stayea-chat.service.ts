@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import {
   ForbiddenException,
   Inject,
@@ -65,8 +65,15 @@ export class StayeaChatService {
     if (conv.type !== "customer") {
       throw new ForbiddenException("Không có quyền truy cập cuộc hội thoại đối tác")
     }
+    const isGuestThread = (conv.participantId || "").startsWith("guest_")
     const matchesUser = Boolean(access?.userId && conv.participantId === access.userId)
-    const matchesSession = Boolean(access?.sessionId && conv.participantId === access.sessionId)
+    const normalizedSession = access?.sessionId
+      ? access.sessionId.startsWith("guest_")
+        ? access.sessionId
+        : `guest_${access.sessionId}`
+      : undefined
+    // Unauthenticated guest sessionId can ONLY access guest_* threads — never authenticated user UUIDs.
+    const matchesSession = Boolean(isGuestThread && normalizedSession && conv.participantId === normalizedSession)
     if (!matchesUser && !matchesSession) {
       throw new ForbiddenException("Phiên trò chuyện không hợp lệ hoặc đã hết hạn")
     }
@@ -183,15 +190,21 @@ export class StayeaChatService {
    * Customer initiates chat from AI Widget or website
    */
   async startCustomerChat(dto: StartCustomerChatDto, authenticatedUserId?: string) {
+    const rawGuestSession = dto.sessionId?.trim()
+    const safeGuestSession = rawGuestSession
+      ? rawGuestSession.startsWith("guest_")
+        ? rawGuestSession
+        : `guest_${rawGuestSession}`
+      : undefined
     const participantId =
       authenticatedUserId ||
-      dto.sessionId ||
-      generateUid("guest")
+      safeGuestSession ||
+      `guest_${randomBytes(16).toString("hex")}`
 
-    // Only reuse an existing thread for the same verified userId or opaque sessionId
-    // (Never match by raw phone/email alone to avoid cross-customer history leakage)
+    // Only reuse an existing thread for the same verified userId or guest_* sessionId
+    // (Never let unauthenticated sessionId match an authenticated user UUID)
     const existing =
-      authenticatedUserId || dto.sessionId
+      authenticatedUserId || safeGuestSession
         ? await this.db
             .select()
             .from(stayeaChatConversationsTable)

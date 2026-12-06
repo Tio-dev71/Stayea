@@ -20,12 +20,22 @@ function verifyJwtPayload(token: string, secret?: string): JwtPayload | null {
     const [headerB64, payloadB64, signatureB64] = parts
     if (!headerB64 || !payloadB64 || !signatureB64) return null
 
+    const headerJson = Buffer.from(headerB64, 'base64url').toString('utf8')
+    const header = JSON.parse(headerJson) as { alg?: string }
+    if (header.alg !== 'HS256') {
+      return null
+    }
+
     if (secret) {
       const data = `${headerB64}.${payloadB64}`
       const hmac = crypto.createHmac('sha256', secret)
       hmac.update(data)
-      const expectedSig = hmac.digest('base64url')
-      if (signatureB64 !== expectedSig) {
+      const expectedSig = hmac.digest()
+      const providedSig = Buffer.from(signatureB64, 'base64url')
+      if (
+        expectedSig.length !== providedSig.length ||
+        !crypto.timingSafeEqual(expectedSig, providedSig)
+      ) {
         return null
       }
     }

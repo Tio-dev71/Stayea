@@ -19,41 +19,37 @@ export default function HubPage() {
         return
       }
 
-      const roleUpper = String(u.role || "").toUpperCase()
+      // Always verify live session role from API (never trust spoofable localStorage alone)
+      let liveRole = String(u.role || "").toUpperCase()
+      try {
+        const profile = await stayeaApi.getProfile()
+        if (profile?.role) {
+          liveRole = String(profile.role).toUpperCase()
+        }
+      } catch {
+        // fallback to cached role if offline
+      }
 
-      // Role Guard: Tài khoản Quản trị viên (ADMIN) không được phép dùng Cổng Đối tác
-      if (roleUpper === "ADMIN") {
-        clearAllAuth()
-        toast.error(
-          "Tài khoản Quản trị viên (ADMIN) không dùng cho Cổng Đối tác. Vui lòng truy cập Cổng Quản trị tại https://admin.stayea.com."
+      // Role Guard: Admin should be returned to Admin Portal WITHOUT wiping their Admin session
+      if (liveRole === "ADMIN") {
+        toast.info(
+          "Tài khoản Quản trị viên (ADMIN) không dùng cho Cổng Đối tác — đang chuyển về Cổng Quản trị."
         )
         setTimeout(() => {
-          window.location.href = "/login"
-        }, 1500)
+          window.location.href =
+            window.location.hostname.endsWith("stayea.com")
+              ? "https://admin.stayea.com/stayea/hosts"
+              : "/stayea/hosts"
+        }, 900)
         return
       }
 
-      if (roleUpper === "PARTNER") {
+      if (liveRole === "PARTNER") {
         if (active) {
           setIsAuth(true)
           setCheckingAuth(false)
         }
         return
-      }
-
-      // Refresh profile in case user just registered as Partner and local cache still has USER
-      try {
-        const profile = await stayeaApi.getProfile()
-        const liveRole = String(profile?.role || "").toUpperCase()
-        if (liveRole === "PARTNER") {
-          if (active) {
-            setIsAuth(true)
-            setCheckingAuth(false)
-          }
-          return
-        }
-      } catch {
-        // ignore
       }
 
       toast.error("Tài khoản của bạn chưa được kích hoạt quyền Đối tác STAYEA.")
@@ -77,7 +73,7 @@ export default function HubPage() {
   }
 
   const handleNavigateHome = () => {
-    window.open("https://stayea.com", "_blank")
+    window.open("https://stayea.com", "_blank", "noopener,noreferrer")
   }
 
   if (checkingAuth || !isAuth) {

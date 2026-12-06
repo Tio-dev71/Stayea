@@ -3,7 +3,7 @@ import { Injectable, Logger, Optional } from "@nestjs/common"
 import type { OnModuleDestroy, OnModuleInit } from "@nestjs/common"
 import { ConfigService } from "@nestjs/config"
 import { OnEvent } from "@nestjs/event-emitter"
-import { Observable, Subject, interval, map, merge, filter } from "rxjs"
+import { Observable, Subject, interval, map, merge, filter, takeUntil } from "rxjs"
 
 import type { Env } from "@/app/config/env.schema"
 
@@ -27,6 +27,7 @@ interface RedisPubSubClient {
 export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(StayeaRealtimeService.name)
   private readonly eventBus$ = new Subject<StayeaRealtimeMessage>()
+  private readonly destroy$ = new Subject<void>()
   private pubClient: RedisPubSubClient | null = null
   private subClient: RedisPubSubClient | null = null
   private destroyed = false
@@ -114,6 +115,8 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleDestroy() {
     this.destroyed = true
+    this.destroy$.next()
+    this.destroy$.complete()
     this.eventBus$.complete()
     const sub = this.subClient
     const pub = this.pubClient
@@ -165,6 +168,7 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
 
     // 2. Keep-alive heartbeat ping every 20 seconds so reverse proxies (Nginx) never drop connection
     const heartbeat$ = interval(20000).pipe(
+      takeUntil(this.destroy$),
       map(() => ({
         data: JSON.stringify({
           event: "ping",
@@ -360,8 +364,12 @@ export class StayeaRealtimeService implements OnModuleInit, OnModuleDestroy {
       this.broadcast(`user:${payload.recipientId}`, "notification:new", payload)
     } else if (payload?.recipientType === "admin") {
       this.broadcast("admin", "notification:new", payload)
-    } else {
-      this.broadcast("global", "notification:new", payload)
+    } else if (payload?.recipientType === "all_partners") {
+      // Never leak partner-wide notifications onto the unauthenticated public global channel
+      this.broadcast("admin", "notification:new", payload)
+      this.broadcast("partners:all", "notification:new", payload)
+    } else if (payload?.recipientType === "all_users") {
+      this.broadcast("users:all", "notification:new", payload)
     }
   }
 }

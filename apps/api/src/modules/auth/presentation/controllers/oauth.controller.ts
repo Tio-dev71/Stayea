@@ -1,10 +1,7 @@
 import {
-  BadRequestException,
-  Body,
   Controller,
   Get,
   Logger,
-  Post,
   Req,
   Res,
   UseGuards,
@@ -32,41 +29,6 @@ export class OAuthController {
     private readonly oauthService: OAuthService,
     private readonly configService: ConfigService<Env, true>,
   ) {}
-
-  // ── Direct Social Login (Google / Facebook / Apple) ──────────────────────
-
-  @Post('social-login')
-  @ApiOperation({ summary: 'Login or register with social account (Google, Facebook, etc.)' })
-  async socialLogin(
-    @Body()
-    dto: {
-      provider?: 'google' | 'github'
-      email: string
-      name?: string
-      providerId?: string
-      avatarUrl?: string
-    },
-  ) {
-    if (!dto.email || !dto.email.trim()) {
-      throw new BadRequestException('Email is required for social login')
-    }
-
-    const provider = dto.provider === 'github' ? 'github' : 'google'
-    const cleanEmail = dto.email.toLowerCase().trim()
-    const cleanName = (dto.name && dto.name.trim()) || cleanEmail.split('@')[0] || 'User'
-    const providerId = dto.providerId || `google_${cleanEmail.replaceAll(/[^a-z0-9]/g, '_')}`
-
-    const userProfile: OAuthUserProfile = {
-      provider,
-      providerId,
-      email: cleanEmail,
-      name: cleanName,
-      accessToken: 'social_verified_token',
-    }
-
-    const result = await this.oauthService.findOrCreateUser(userProfile)
-    return result
-  }
 
   // ── Google Server OAuth ──────────────────────────────────────────────────
 

@@ -13,6 +13,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter"
 import {
   stayeaBookingsTable,
   partnerOrdersTable,
+  partnerServicesTable,
   stayeaPmsAuditLogsTable,
   stayeaPmsFolioItemsTable,
   stayeaPmsFolioPaymentsTable,
@@ -74,6 +75,22 @@ export class StayeaPmsService {
   }
 
   async createRoomType(partnerId: string, dto: CreateRoomTypeDto) {
+    if (dto.serviceId) {
+      const [ownedService] = await this.db
+        .select({ id: partnerServicesTable.id })
+        .from(partnerServicesTable)
+        .where(
+          and(
+            eq(partnerServicesTable.id, dto.serviceId),
+            eq(partnerServicesTable.partnerId, partnerId)
+          )
+        )
+        .limit(1)
+      if (!ownedService) {
+        throw new NotFoundException("Dịch vụ liên kết không tồn tại hoặc không thuộc cơ sở này.")
+      }
+    }
+
     const id = generateUid("rt")
     const [created] = await this.db
       .insert(stayeaPmsRoomTypesTable)
@@ -133,6 +150,20 @@ export class StayeaPmsService {
   }
 
   async createRoom(partnerId: string, dto: CreateRoomDto) {
+    const [ownedRoomType] = await this.db
+      .select({ id: stayeaPmsRoomTypesTable.id })
+      .from(stayeaPmsRoomTypesTable)
+      .where(
+        and(
+          eq(stayeaPmsRoomTypesTable.id, dto.roomTypeId),
+          eq(stayeaPmsRoomTypesTable.partnerId, partnerId)
+        )
+      )
+      .limit(1)
+    if (!ownedRoomType) {
+      throw new NotFoundException("Hạng phòng không tồn tại hoặc không thuộc cơ sở này.")
+    }
+
     // Check duplicate room number in property
     const existing = await this.db
       .select({ id: stayeaPmsRoomsTable.id })
@@ -335,6 +366,21 @@ export class StayeaPmsService {
             if (deposit > 0) throw new ConflictException("Đơn đã thanh toán trên sàn.")
             deposit = totalRoomCharges
           }
+          // Always verify that the marketplace booking belongs to this partner (not only on immediate check-in)
+          const [ownedOrder] = await tx
+            .select({ id: partnerOrdersTable.id, status: partnerOrdersTable.status })
+            .from(partnerOrdersTable)
+            .where(
+              and(
+                eq(partnerOrdersTable.bookingId, booking.id),
+                eq(partnerOrdersTable.partnerId, partnerId)
+              )
+            )
+            .limit(1)
+          if (!ownedOrder) {
+            throw new ConflictException("Đơn sàn không thuộc cơ sở đối tác này.")
+          }
+
           if (isImmediateCheckIn) {
             const [accepted] = await tx.update(partnerOrdersTable).set({status: "in_progress"}).where(and(eq(partnerOrdersTable.bookingId, booking.id), eq(partnerOrdersTable.partnerId, partnerId), eq(partnerOrdersTable.status, "partner_accepted"))).returning()
             if (!accepted) throw new ConflictException("Đối tác chưa tiếp nhận đơn.")
@@ -1217,11 +1263,15 @@ export class StayeaPmsService {
 
       // 2. Restore inventory if applicable
       if (item.serviceItemId) {
-        const [invItem] = await tx
+        const invQuery = tx
           .select()
           .from(stayeaPmsServiceItemsTable)
           .where(eq(stayeaPmsServiceItemsTable.id, item.serviceItemId))
           .limit(1)
+        const [invItem] =
+          typeof (invQuery as any).for === "function"
+            ? await (invQuery as any).for("update")
+            : await invQuery
 
         if (invItem && invItem.trackInventory) {
           const qtyInt = Math.ceil(Number(item.quantity))
@@ -1421,7 +1471,7 @@ export class StayeaPmsService {
     staffName: string
   ) {
     const result = await this.db.transaction(async (tx) => {
-      const [item] = await tx
+      const itemQuery = tx
         .select()
         .from(stayeaPmsServiceItemsTable)
         .where(
@@ -1431,6 +1481,10 @@ export class StayeaPmsService {
           )
         )
         .limit(1)
+      const [item] =
+        typeof (itemQuery as any).for === "function"
+          ? await (itemQuery as any).for("update")
+          : await itemQuery
 
       if (!item) throw new NotFoundException("Không tìm thấy mặt hàng")
 

@@ -406,11 +406,17 @@ export function ServiceDetailPage({
     { onSync: () => setQuoteRevision((v) => v + 1) }
   )
   const [sepayPaidLive, setSepayPaidLive] = React.useState(false)
+  const activeBookingCodeRef = React.useRef("")
   useStayeaRealtime(
     currentUserId ? `user:${currentUserId}` : null,
     {
       "payment:updated": (data) => {
-        if (data?.paymentStatus === "paid") {
+        const expectedCode = activeBookingCodeRef.current
+        if (
+          data?.paymentStatus === "paid" &&
+          expectedCode &&
+          data?.bookingCode === expectedCode
+        ) {
           setSepayPaidLive(true)
         }
       },
@@ -516,6 +522,8 @@ export function ServiceDetailPage({
   const handleOpenBooking = () => {
     setConfirmedAmount(null)
     setBookingCode("")
+    activeBookingCodeRef.current = ""
+    setSepayPaidLive(false)
     setBookingSuccess(false)
     setPaymentSession(null)
     setBookingModalOpen(true)
@@ -567,6 +575,7 @@ export function ServiceDetailPage({
       if (result.success) {
         setConfirmedAmount(result.totalAmount)
         setBookingCode(result.bookingCode)
+        activeBookingCodeRef.current = result.bookingCode || ""
         setBookingSuccessMessage(result.message || "Đặt dịch vụ thành công!")
         if (result.transfer) setPaymentSession(result.transfer)
         else if (result.totalAmount > 0 && result.id && paymentMethod !== "checkin") {
@@ -584,10 +593,10 @@ export function ServiceDetailPage({
         setBookingSuccess(true)
       } else {
         setQuoteRevision(n => n + 1)
-        alert(result.message || "Không thể khởi tạo đặt chỗ. Vui lòng thử lại.")
+        toast.error(result.message || "Không thể khởi tạo đặt chỗ. Vui lòng thử lại.")
       }
     } catch (err: any) {
-      alert("Đã xảy ra lỗi khi gửi yêu cầu đặt dịch vụ: " + (err?.message || "Vui lòng thử lại sau."))
+      toast.error("Đã xảy ra lỗi khi gửi yêu cầu đặt dịch vụ: " + (err?.message || "Vui lòng thử lại sau."))
     } finally {
       setIsSubmittingBooking(false)
     }

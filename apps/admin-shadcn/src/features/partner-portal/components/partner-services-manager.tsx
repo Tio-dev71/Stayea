@@ -287,10 +287,12 @@ export function PartnerServicesManager({
                     <div className="flex items-center gap-1.5 ml-auto">
                       {/* Edit Button */}
                       <button
+                        type="button"
                         onClick={() => {
                           setEditingService(service)
                           setIsCreateModalOpen(true)
                         }}
+                        aria-label={`Chỉnh sửa dịch vụ ${service.title}`}
                         className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-700 hover:bg-emerald-50 transition-colors cursor-pointer"
                         title="Chỉnh sửa dịch vụ, sức chứa & ảnh"
                       >
@@ -299,7 +301,19 @@ export function PartnerServicesManager({
 
                       {/* Delete Button */}
                       <button
-                        onClick={() => onDeleteService(service.id)}
+                        type="button"
+                        onClick={() => {
+                          if (
+                            typeof window !== "undefined" &&
+                            !window.confirm(
+                              `Xác nhận xóa dịch vụ "${service.title}"? Thao tác này không thể hoàn tác.`
+                            )
+                          ) {
+                            return
+                          }
+                          onDeleteService(service.id)
+                        }}
+                        aria-label={`Xóa dịch vụ ${service.title}`}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                         title="Xóa dịch vụ"
                       >

@@ -24,6 +24,7 @@ import {
   OrderResponseDto,
   ShipOrderResponseDto,
 } from '@/modules/order/presentation/dtos/order-response.dto'
+import { Roles } from '@/shared-kernel/infrastructure/decorators/roles.decorator'
 import { ErrorCode } from '@/shared-kernel/infrastructure/enums/error-code'
 
 import type { Response } from 'express'
@@ -37,6 +38,7 @@ import type { Response } from 'express'
  */
 @ApiTags('orders')
 @Controller('orders')
+@Roles('ADMIN')
 export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 

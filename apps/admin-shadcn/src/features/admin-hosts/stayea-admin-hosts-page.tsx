@@ -26,6 +26,7 @@ import { HostsRightSidebar } from "./components/hosts-right-sidebar"
 import { AdminOrderApprovalQueue } from "./components/admin-order-approval-queue"
 import { AdminPayoutRequestsTable } from "./components/admin-payout-requests-table"
 import { AdminCatalogModerationTable } from "./components/admin-catalog-moderation-table"
+import { AdminFleetReviewTable } from "./components/admin-fleet-review-table"
 import { CreateHostModal } from "./components/create-host-modal"
 
 import type { ModalSubTab } from "./components/create-host-modal"
@@ -46,7 +47,7 @@ export function StayeaAdminHostsPage({
   const router = useRouter()
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [adminSection, setAdminSection] = useState<
-    "hosts" | "approval_queue" | "payout_requests" | "catalog_moderation"
+    "hosts" | "approval_queue" | "payout_requests" | "catalog_moderation" | "fleet_review"
   >("hosts")
   const [activeSegment, setActiveSegment] = useState("all")
   const [searchQuery, setSearchQuery] = useState("")
@@ -54,6 +55,8 @@ export function StayeaAdminHostsPage({
   const [livePartners, setLivePartners] = useState<HostPartnerItem[]>([])
   const [pendingOrdersCount, setPendingOrdersCount] = useState(0)
   const [pendingPayoutsCount, setPendingPayoutsCount] = useState(0)
+  const [pendingFleetCount, setPendingFleetCount] = useState(0)
+  const [partnersRevision, setPartnersRevision] = useState(0)
 
   // KYC Partner Review Modal State
   const [kycPartner, setKycPartner] = useState<HostPartnerItem | null>(null)
@@ -87,6 +90,15 @@ export function StayeaAdminHostsPage({
       .then((payouts) => {
         if (Array.isArray(payouts)) {
           setPendingPayoutsCount(payouts.length)
+        }
+      })
+      .catch(() => {})
+
+    stayeaApi
+      .getAdminFleetQueue()
+      .then((rows) => {
+        if (Array.isArray(rows)) {
+          setPendingFleetCount(rows.filter((v) => !v.verifiedAt).length)
         }
       })
       .catch(() => {})
@@ -140,6 +152,9 @@ export function StayeaAdminHostsPage({
                   ? "Tạm dừng"
                   : "Chờ duyệt",
             commission: `${p.commissionRate || 10}%`,
+            fleetTotalCount: Number(p.fleetTotalCount || 0),
+            fleetPendingCount: Number(p.fleetPendingCount || 0),
+            fleetVerifiedCount: Number(p.fleetVerifiedCount || 0),
             raw: {
               ...p,
               totalRevenue: revenueNumber,
@@ -153,7 +168,7 @@ export function StayeaAdminHostsPage({
     }).catch(() => {
       setLivePartners([])
     })
-  }, [])
+  }, [partnersRevision])
 
   const liveHostKpis = useMemo(() => {
     const total = livePartners.length
@@ -366,11 +381,11 @@ export function StayeaAdminHostsPage({
             </div>
 
             {/* Sub-tabs: Switch between Partners Directory and Order Dispatch Queue */}
-            <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-2">
               <button
                 type="button"
                 onClick={() => setAdminSection("hosts")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all ${adminSection === "hosts"
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all cursor-pointer ${adminSection === "hosts"
                   ? "bg-[#1b7a4e] text-white shadow-xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
@@ -380,8 +395,24 @@ export function StayeaAdminHostsPage({
 
               <button
                 type="button"
+                onClick={() => setAdminSection("fleet_review")}
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${adminSection === "fleet_review"
+                  ? "bg-teal-700 text-white shadow-xs"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+              >
+                <span>Duyệt Đội Xe</span>
+                {pendingFleetCount > 0 && (
+                  <span className="px-2 py-0.5 rounded-full bg-orange-500 text-white text-[10px] font-bold">
+                    {pendingFleetCount} chờ duyệt
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setAdminSection("approval_queue")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${adminSection === "approval_queue"
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${adminSection === "approval_queue"
                   ? "bg-amber-600 text-white shadow-xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
@@ -397,7 +428,7 @@ export function StayeaAdminHostsPage({
               <button
                 type="button"
                 onClick={() => setAdminSection("payout_requests")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${adminSection === "payout_requests"
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${adminSection === "payout_requests"
                   ? "bg-purple-700 text-white shadow-xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
@@ -413,7 +444,7 @@ export function StayeaAdminHostsPage({
               <button
                 type="button"
                 onClick={() => setAdminSection("catalog_moderation")}
-                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 ${adminSection === "catalog_moderation"
+                className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all flex items-center gap-2 cursor-pointer ${adminSection === "catalog_moderation"
                   ? "bg-blue-600 text-white shadow-xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                   }`}
@@ -422,7 +453,14 @@ export function StayeaAdminHostsPage({
               </button>
             </div>
 
-            {adminSection === "approval_queue" ? (
+            {adminSection === "fleet_review" ? (
+              <AdminFleetReviewTable
+                onUpdated={(pendingCount) => {
+                  setPendingFleetCount(pendingCount)
+                  setPartnersRevision((v) => v + 1)
+                }}
+              />
+            ) : adminSection === "approval_queue" ? (
               <AdminOrderApprovalQueue
                 onNavigatePartnerHub={() => router.push("/hub")}
               />
@@ -718,14 +756,93 @@ export function StayeaAdminHostsPage({
                 <input type="number" min="0" step="1" placeholder="Để trống để tính theo tỷ lệ %" value={dailyCommission}
                   onChange={event => setDailyCommission(event.target.value)} className="block w-full rounded-lg border p-2" />
               </label>
-              {fleet.length > 0 && <section className="space-y-2"><h3 className="text-sm font-bold">Hồ sơ phương tiện</h3>
-                {fleet.map(v => <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span>{v.plate} · Hồ sơ {v.registrationReference} · Bảo hiểm đến {v.insuranceUntil}</span>
-                  {v.verifiedAt ? <span>Đã xác minh</span> : <button type="button" className="text-teal-800 underline" onClick={async () => {
-                    try { setFleet(await stayeaApi.adminFleet(kycPartner.id, v)) } catch (e) { toast.error(e instanceof Error ? e.message : "Xác minh thất bại") }
-                  }}>Xác nhận đã kiểm tra</button>}
-                </div>)}
-              </section>}
+              {fleet.length > 0 && (() => {
+                const todayStr = new Intl.DateTimeFormat("en-CA", {
+                  timeZone: "Asia/Ho_Chi_Minh",
+                  year: "numeric",
+                  month: "2-digit",
+                  day: "2-digit",
+                }).format(new Date())
+                const validUnverified = fleet.filter((v) => !v.verifiedAt && v.insuranceUntil >= todayStr)
+                return (
+                  <section className="space-y-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-bold text-slate-800">
+                        Hồ sơ phương tiện ({fleet.length} xe · {fleet.filter((v) => !v.verifiedAt).length} chờ duyệt)
+                      </h3>
+                      {validUnverified.length > 1 && (
+                        <button
+                          type="button"
+                          className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                          onClick={async () => {
+                            try {
+                              let latest = fleet
+                              for (const v of validUnverified) {
+                                latest = await stayeaApi.adminFleet(kycPartner.id, v)
+                              }
+                              setFleet(latest)
+                              setPartnersRevision((n) => n + 1)
+                              setPendingFleetCount((c) => Math.max(0, c - validUnverified.length))
+                              toast.success(`Đã xác minh ${validUnverified.length} phương tiện hợp lệ.`)
+                            } catch (e) {
+                              toast.error(e instanceof Error ? e.message : "Xác minh thất bại")
+                            }
+                          }}
+                        >
+                          Xác minh tất cả ({validUnverified.length})
+                        </button>
+                      )}
+                    </div>
+                    <div className="divide-y divide-slate-200/80">
+                      {fleet.map((v) => {
+                        const isExpired = v.insuranceUntil < todayStr
+                        return (
+                          <div key={v.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                            <div>
+                              <span className="font-mono font-bold text-slate-900">{v.plate}</span>
+                              {v.serviceTitle && <span className="text-slate-500"> · {v.serviceTitle}</span>}
+                              <div className="text-[11px] text-slate-500">
+                                Hồ sơ {v.registrationReference} · Bảo hiểm đến{" "}
+                                <span className={isExpired ? "font-bold text-rose-600" : "font-medium text-slate-700"}>
+                                  {v.insuranceUntil}
+                                </span>
+                                {isExpired && <span className="ml-1 text-rose-600 font-semibold">(Đã hết hạn)</span>}
+                              </div>
+                            </div>
+                            {v.verifiedAt ? (
+                              <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                Đã xác minh
+                              </span>
+                            ) : isExpired ? (
+                              <span className="rounded-full bg-rose-50 border border-rose-200 px-2.5 py-0.5 text-[11px] font-semibold text-rose-700">
+                                Cần gia hạn BH
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="rounded-lg bg-teal-700 hover:bg-teal-800 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                onClick={async () => {
+                                  try {
+                                    const updated = await stayeaApi.adminFleet(kycPartner.id, v)
+                                    setFleet(updated)
+                                    setPartnersRevision((n) => n + 1)
+                                    setPendingFleetCount((c) => Math.max(0, c - 1))
+                                    toast.success(`Đã xác minh xe ${v.plate}`)
+                                  } catch (e) {
+                                    toast.error(e instanceof Error ? e.message : "Xác minh thất bại")
+                                  }
+                                }}
+                              >
+                                Xác nhận đã kiểm tra
+                              </button>
+                            )}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </section>
+                )
+              })()}
               {/* Admin Internal Review Notes */}
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-slate-700">

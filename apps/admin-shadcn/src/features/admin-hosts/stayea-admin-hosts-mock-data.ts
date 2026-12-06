@@ -15,6 +15,9 @@ export interface HostPartnerItem {
   commission: string
   status: PartnerStatus
   statusLabel: string
+  fleetTotalCount?: number
+  fleetPendingCount?: number
+  fleetVerifiedCount?: number
   raw?: any
 }
 

@@ -8,6 +8,7 @@ import {
 import {
   fleetVehiclesTable,
   partnerOrdersTable,
+  partnerProfilesTable,
   partnerServicesTable,
   rentalHandoversTable,
   stayeaBookingsTable,
@@ -53,11 +54,35 @@ export class StayeaFleetService {
         registrationReference: fleetVehiclesTable.registrationReference,
         insuranceUntil: fleetVehiclesTable.insuranceUntil,
         verifiedAt: fleetVehiclesTable.verifiedAt,
+        serviceId: partnerServicesTable.id,
+        serviceTitle: partnerServicesTable.title,
       })
       .from(fleetVehiclesTable)
       .innerJoin(partnerServicesTable, eq(partnerServicesTable.id, fleetVehiclesTable.serviceId))
       .where(eq(partnerServicesTable.partnerId, partnerId))
-      .orderBy(fleetVehiclesTable.plate)
+      .orderBy(sql`${fleetVehiclesTable.verifiedAt} is not null`, fleetVehiclesTable.plate)
+  }
+
+  async listAllForAdmin() {
+    return this.db
+      .select({
+        id: fleetVehiclesTable.id,
+        plate: fleetVehiclesTable.plate,
+        status: fleetVehiclesTable.status,
+        registrationReference: fleetVehiclesTable.registrationReference,
+        insuranceUntil: fleetVehiclesTable.insuranceUntil,
+        verifiedAt: fleetVehiclesTable.verifiedAt,
+        verifiedBy: fleetVehiclesTable.verifiedBy,
+        serviceId: partnerServicesTable.id,
+        serviceTitle: partnerServicesTable.title,
+        partnerId: partnerProfilesTable.id,
+        partnerName: partnerProfilesTable.businessName,
+        partnerStatus: partnerProfilesTable.status,
+      })
+      .from(fleetVehiclesTable)
+      .innerJoin(partnerServicesTable, eq(partnerServicesTable.id, fleetVehiclesTable.serviceId))
+      .innerJoin(partnerProfilesTable, eq(partnerProfilesTable.id, partnerServicesTable.partnerId))
+      .orderBy(sql`${fleetVehiclesTable.verifiedAt} is not null`, fleetVehiclesTable.plate)
   }
 
   async verify(

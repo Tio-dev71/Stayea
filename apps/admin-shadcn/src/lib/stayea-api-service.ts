@@ -130,6 +130,17 @@ export interface FleetVehicle {
   status: "available" | "rented" | "maintenance"
   registrationReference: string
   insuranceUntil: string
+  serviceId?: string
+  serviceTitle?: string
+}
+
+export interface AdminFleetQueueItem extends FleetVehicle {
+  partnerId: string
+  partnerName: string
+  partnerStatus: string
+  serviceId: string
+  serviceTitle: string
+  verifiedBy?: string | null
 }
 
 export interface BookingResult {
@@ -1511,15 +1522,32 @@ class StayeaApiService {
   /**
    * Partner Hub: Respond to order (with optional driver/concierge dispatch assignment)
    */
+  async getAdminFleetQueue(): Promise<AdminFleetQueueItem[]> {
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/fleet/queue`, { cache: "no-store" })
+    if (!res.ok) throw new Error((await this.extractErrorMessage(res)) || "Không tải được danh sách đội xe.")
+    const json = await res.json()
+    return json.data ?? json
+  }
+
   async adminFleet(partnerId: string, vehicle?: FleetVehicle): Promise<FleetVehicle[]> {
     const url = `/api/stayea/admin/partners/${encodeURIComponent(partnerId)}/fleet`
     if (vehicle) {
-      const saved = await this.fetchWithAuth(`${url}/${encodeURIComponent(vehicle.id)}/verify`, { method: "PATCH", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ registrationReference: vehicle.registrationReference, insuranceUntil: vehicle.insuranceUntil }) })
-      if (!saved.ok) throw new Error("Không thể xác minh hồ sơ xe. Vui lòng tải lại.")
+      const saved = await this.fetchWithAuth(`${url}/${encodeURIComponent(vehicle.id)}/verify`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          registrationReference: vehicle.registrationReference,
+          insuranceUntil: vehicle.insuranceUntil,
+        }),
+      })
+      if (!saved.ok) {
+        throw new Error(
+          (await this.extractErrorMessage(saved)) || "Không thể xác minh hồ sơ xe. Vui lòng tải lại."
+        )
+      }
     }
-    const res = await this.fetchWithAuth(url)
-    if (!res.ok) throw new Error("Không tải được đội xe.")
+    const res = await this.fetchWithAuth(url, { cache: "no-store" })
+    if (!res.ok) throw new Error((await this.extractErrorMessage(res)) || "Không tải được đội xe.")
     const json = await res.json()
     return json.data ?? json
   }

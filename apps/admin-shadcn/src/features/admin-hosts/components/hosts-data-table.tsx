@@ -12,6 +12,7 @@ import {
   UserX,
   MessageSquare,
   Phone,
+  Car,
 } from "lucide-react"
 import type { HostPartnerItem, PartnerType, PartnerStatus } from "@/features/admin-hosts/stayea-admin-hosts-mock-data"
 import { HOSTS_MOCK_LIST } from "@/features/admin-hosts/stayea-admin-hosts-mock-data"
@@ -241,6 +242,17 @@ export function HostsDataTable({
                         >
                           <Eye className="w-3.5 h-3.5 text-amber-600" />
                           <span>Duyệt hồ sơ</span>
+                        </button>
+                      )}
+                      {(host.fleetPendingCount ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => onHostAction?.("view", host)}
+                          className="px-2.5 py-1.5 rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-300/80 text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                          title="Có phương tiện chờ xác minh hồ sơ"
+                        >
+                          <Car className="w-3.5 h-3.5 text-orange-600" />
+                          <span>{host.fleetPendingCount} xe chờ duyệt</span>
                         </button>
                       )}
                       <button

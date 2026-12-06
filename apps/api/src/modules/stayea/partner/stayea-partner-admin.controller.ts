@@ -30,6 +30,12 @@ import { StayeaPartnerService } from "@/modules/stayea/partner/stayea-partner.se
 export class StayeaPartnerAdminController {
   constructor(private readonly partnerService: StayeaPartnerService, private readonly fleet: StayeaFleetService) {}
 
+  @Get("fleet/queue")
+  @ApiOperation({ summary: "Admin: List all partner fleet vehicles across the platform (unverified first)" })
+  fleetQueue() {
+    return this.fleet.listAllForAdmin()
+  }
+
   @Get(":partnerId/fleet")
   fleetList(@Param("partnerId") partnerId: string) {
     return this.fleet.reviewList(partnerId)

@@ -117,6 +117,7 @@ export function PartnerPortalPage({
 
   // Orders State (filtered to current partner)
   const [allOrders, setAllOrders] = useState<PartnerOrderData[]>([])
+  const [fleetRevision, setFleetRevision] = useState(0)
 
   // 1. Load Partners
   useEffect(() => {
@@ -825,8 +826,18 @@ export function PartnerPortalPage({
             {/* TAB 3: INVENTORY CALENDAR */}
             {activeTab === "inventory" && (
               <>
-                <PartnerFleet partnerId={currentProfile.id} services={currentServices} orders={currentOrders} refresh={() => loadPartnerOrders(currentProfile.id)} />
-                <PartnerInventoryCalendar partnerId={currentProfile.id} services={currentServices} />
+                <PartnerFleet
+                  partnerId={currentProfile.id}
+                  services={currentServices}
+                  orders={currentOrders}
+                  refresh={() => loadPartnerOrders(currentProfile.id)}
+                  onFleetChange={() => setFleetRevision((v) => v + 1)}
+                />
+                <PartnerInventoryCalendar
+                  partnerId={currentProfile.id}
+                  services={currentServices}
+                  fleetRevision={fleetRevision}
+                />
               </>
             )}
 

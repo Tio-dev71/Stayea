@@ -21,6 +21,7 @@ interface PartnerInventoryCalendarProps {
   partnerId?: string
   services: PartnerServiceData[]
   initialServiceId?: string
+  fleetRevision?: number
 }
 
 interface DaySlot {
@@ -57,6 +58,7 @@ export function PartnerInventoryCalendar({
   partnerId,
   services,
   initialServiceId,
+  fleetRevision = 0,
 }: PartnerInventoryCalendarProps) {
   const [selectedServiceId, setSelectedServiceId] = useState<string>(
     initialServiceId || services[0]?.id || ""
@@ -147,7 +149,7 @@ export function PartnerInventoryCalendar({
     return () => {
       isCancelled = true
     }
-  }, [selectedServiceId, serviceTotalUnits, currentYear, currentMonthIndex])
+  }, [selectedServiceId, serviceTotalUnits, currentYear, currentMonthIndex, fleetRevision])
 
   async function saveChanges(changes: DaySlot[]) {
     if (isSyncing || !selectedServiceId || !changes.length) return
@@ -179,6 +181,11 @@ export function PartnerInventoryCalendar({
     const day = calendarDays[index]
     if (day) {
       const slots = Math.max(day.booked ?? 0, day.slots + delta)
+      if (delta > 0 && day.fleetCapacity !== undefined && slots > day.fleetCapacity) {
+        toast.info(
+          `Đã lưu hạn mức ${slots} ${unitName}, nhưng số xe mở bán thực tế đang giới hạn ở ${day.fleetCapacity} ${unitName} theo số biển số đã được Admin xác minh & còn hạn bảo hiểm.`
+        )
+      }
       void saveChanges([{ ...day, slots, isAvailable: slots > 0 }])
     }
   }
@@ -329,6 +336,28 @@ export function PartnerInventoryCalendar({
           </div>
         </div>
 
+        {/* Fleet Cap Notice when verified fleet < configured slots */}
+        {activeService?.serviceType === "transport" &&
+          calendarDays.some((d) => d.fleetCapacity !== undefined && d.fleetCapacity < d.slots) && (() => {
+            const caps = calendarDays
+              .map((d) => d.fleetCapacity)
+              .filter((c): c is number => typeof c === "number")
+            const maxCap = caps.length > 0 ? Math.max(...caps) : 0
+            return (
+              <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
+                {maxCap === 0 ? (
+                  <>
+                    <strong>Lịch đang giới hạn ở 0 xe mở bán</strong> vì chưa có biển số nào được Admin xác minh &amp; còn hạn bảo hiểm. Hãy đăng ký biển số ở mục <strong>Đội xe và bàn giao</strong> phía trên, sau đó chờ Admin duyệt tại tab <strong>Duyệt Đội Xe</strong>.
+                  </>
+                ) : (
+                  <>
+                    Số lượng mở bán thực tế đang giới hạn tối đa <strong>{maxCap} xe/ngày</strong> theo số biển số đã được Admin xác minh &amp; còn hạn bảo hiểm (hạn mức lịch đang đặt: {serviceTotalUnits} xe).
+                  </>
+                )}
+              </div>
+            )
+          })()}
+
         {/* Weekday Labels */}
         <div className="grid grid-cols-7 gap-2 mt-4 text-center text-xs font-semibold text-slate-500">
           <div>T2</div>
@@ -390,11 +419,32 @@ export function PartnerInventoryCalendar({
 
                   {/* Slot Counter with Direct Increment / Decrement */}
                   {isAvail ? (
-                    <div className="flex items-center justify-between mt-1 pt-1 border-t border-emerald-100">
-                      <span className="text-[10px] font-semibold text-emerald-900">
-                        Còn {Math.max(0, Math.min(slot.slots, slot.fleetCapacity ?? Infinity) - (slot.booked ?? 0))} {unitName}
-                      </span>
-                      <div className="flex items-center gap-0.5">
+                    (() => {
+                      const effectiveAvail = Math.max(
+                        0,
+                        Math.min(slot.slots, slot.fleetCapacity ?? Infinity) - (slot.booked ?? 0)
+                      )
+                      const isCappedByFleet =
+                        slot.fleetCapacity !== undefined && slot.fleetCapacity < slot.slots
+                      return (
+                        <div className="flex items-center justify-between mt-1 pt-1 border-t border-emerald-100">
+                          <span
+                            className={`text-[10px] font-semibold ${
+                              isCappedByFleet && effectiveAvail === 0
+                                ? "text-amber-700"
+                                : "text-emerald-900"
+                            }`}
+                            title={
+                              isCappedByFleet
+                                ? `Hạn mức ngày: ${slot.slots} ${unitName} · Xe đã xác minh: ${slot.fleetCapacity} ${unitName}`
+                                : undefined
+                            }
+                          >
+                            {isCappedByFleet
+                              ? `Còn ${effectiveAvail}/${slot.slots} ${unitName}`
+                              : `Còn ${effectiveAvail} ${unitName}`}
+                          </span>
+                          <div className="flex items-center gap-0.5">
                         <button
                           type="button"
                           onClick={(e) => adjustDaySlots(idx, -1, e)}
@@ -413,6 +463,8 @@ export function PartnerInventoryCalendar({
                         </button>
                       </div>
                     </div>
+                      )
+                    })()
                   ) : (
                     <div className="mt-1 text-[10px] font-semibold text-rose-600 bg-rose-50 px-1 py-0.5 rounded border border-rose-100 text-center">
                       Đã đóng / Hết

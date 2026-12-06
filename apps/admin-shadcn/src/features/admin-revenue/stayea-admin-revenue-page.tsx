@@ -39,6 +39,7 @@ export function StayeaAdminRevenuePage({
   const [ordersList, setOrdersList] = useState<RevenueOrderItem[]>([])
   const [receipts, setReceipts] = useState<Awaited<ReturnType<typeof stayeaApi.getReconciliationReceipts>> | null>(null)
   const [receiptError, setReceiptError] = useState(false)
+  const [resolvingReceiptId, setResolvingReceiptId] = useState<string | null>(null)
   const [realTimeline, setRealTimeline] = useState<RevenueTimelinePoint[]>([])
   const [revenueKpis, setRevenueKpis] = useState<RevenueKpiItem[]>([
     {
@@ -221,6 +222,28 @@ export function StayeaAdminRevenuePage({
     }
   }
 
+  const handleResolveReceipt = async (
+    id: string,
+    resolution: "refunded" | "applied" | "dismissed"
+  ) => {
+    setResolvingReceiptId(id)
+    try {
+      const res = await stayeaApi.resolveReconciliationReceipt(id, { resolution })
+      if (!res.ok) {
+        toast.error(res.error || "Không thể đóng mục đối soát.")
+        return
+      }
+      setReceipts((prev) => (prev ? prev.filter((item) => item.id !== id) : prev))
+      toast.success(
+        resolution === "refunded"
+          ? "Đã đánh dấu hoàn tiền và đóng mục đối soát."
+          : "Đã đánh dấu xử lý xong mục đối soát."
+      )
+    } finally {
+      setResolvingReceiptId(null)
+    }
+  }
+
   const handleQuickAction = (actionId: string) => {
     if (actionId === "action-export") {
       downloadOrders(ordersList)
@@ -324,10 +347,39 @@ export function StayeaAdminRevenuePage({
               <section id="bank-reconciliation" className="rounded-2xl border bg-white p-4">
                 <h2 className="font-semibold">Chuyển khoản cần đối soát</h2>
                 <p className="text-sm text-slate-600">Tối đa 100 giao dịch gần nhất có mã đơn khớp nhưng sai số tiền, đến muộn hoặc thanh toán trùng.</p>
-                {receipts?.length ? <ul className="mt-2 divide-y text-sm">{receipts.map(r => <li key={r.reference} className="py-2">
-                  <strong>{r.bookingCode}</strong> · {new Date(r.receivedAt).toLocaleString("vi-VN")} · Mã ngân hàng {r.reference}<br />
-                  Đã nhận {Number(r.amount).toLocaleString("vi-VN")} ₫ · Giá trị đơn {Number(r.expected).toLocaleString("vi-VN")} ₫
-                </li>)}</ul> : <p className="mt-2 text-sm">{receiptError ? "Không thể tải dữ liệu đối soát." : receipts ? "Chưa có giao dịch cần đối soát." : "Đang tải…"}</p>}
+                {receipts?.length ? (
+                  <ul className="mt-2 divide-y text-sm">
+                    {receipts.map((r) => (
+                      <li key={r.id || r.reference} className="flex flex-col gap-2 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div>
+                          <strong>{r.bookingCode}</strong> · {new Date(r.receivedAt).toLocaleString("vi-VN")} · Mã ngân hàng {r.reference}
+                          <br />
+                          Đã nhận {Number(r.amount).toLocaleString("vi-VN")} ₫ · Giá trị đơn {Number(r.expected).toLocaleString("vi-VN")} ₫
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            disabled={resolvingReceiptId === r.id}
+                            onClick={() => handleResolveReceipt(r.id, "refunded")}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Đã hoàn tiền
+                          </button>
+                          <button
+                            type="button"
+                            disabled={resolvingReceiptId === r.id}
+                            onClick={() => handleResolveReceipt(r.id, "dismissed")}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 cursor-pointer"
+                          >
+                            Đã xử lý
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm">{receiptError ? "Không thể tải dữ liệu đối soát." : receipts ? "Chưa có giao dịch cần đối soát." : "Đang tải…"}</p>
+                )}
               </section>
               {/* Orders & Settlement Data Table */}
               <RevenueOrdersTable

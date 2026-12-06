@@ -129,6 +129,9 @@ export const envSchema = z.object({
 
   PAYMENT_WEBHOOK_SECRET: z.string().optional(),
   SEPAY_API_KEY: z.string().optional(),
+  VIETQR_BANK_ID: z.string().optional(),
+  VIETQR_ACCOUNT_NO: z.string().optional(),
+  VIETQR_ACCOUNT_NAME: z.string().optional(),
 }).superRefine((data, ctx) => {
   if (data.NODE_ENV === 'production') {
     if (data.JWT_SECRET === 'your-secret-key-change-me-in-production-min-32-chars') {
@@ -157,6 +160,20 @@ export const envSchema = z.object({
         code: z.ZodIssueCode.custom,
         path: ['SEPAY_API_KEY'],
         message: 'SEPAY_API_KEY is required in production',
+      })
+    }
+    if (!data.VIETQR_ACCOUNT_NO) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['VIETQR_ACCOUNT_NO'],
+        message: 'VIETQR_ACCOUNT_NO is required in production',
+      })
+    }
+    if (!data.VIETQR_ACCOUNT_NAME) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['VIETQR_ACCOUNT_NAME'],
+        message: 'VIETQR_ACCOUNT_NAME is required in production',
       })
     }
   }

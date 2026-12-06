@@ -18,6 +18,7 @@ import { stayeaApi } from "@/lib/stayea-api-service"
 import type { PartnerServiceData } from "../types"
 
 interface PartnerInventoryCalendarProps {
+  partnerId?: string
   services: PartnerServiceData[]
   initialServiceId?: string
 }
@@ -53,6 +54,7 @@ function buildDaysForMonth(year: number, monthIndex: number, defaultSlots: numbe
 }
 
 export function PartnerInventoryCalendar({
+  partnerId,
   services,
   initialServiceId,
 }: PartnerInventoryCalendarProps) {
@@ -152,8 +154,12 @@ export function PartnerInventoryCalendar({
     setIsSyncing(true)
     try {
       const dates = changes.map(d => ({ date: d.date, isAvailable: d.isAvailable, totalSlots: d.slots }))
-      const ok = await stayeaApi.bulkUpdatePartnerInventory({ serviceId: selectedServiceId, dates })
-      if (!ok) throw new Error("Không lưu được lịch. Kiểm tra lại số lượng đã đặt.")
+      const activeService = services.find((s) => s.id === selectedServiceId)
+      const res = await stayeaApi.bulkUpdatePartnerInventory(
+        { serviceId: selectedServiceId, dates },
+        partnerId || activeService?.partnerId
+      )
+      if (!res.ok) throw new Error(res.error || "Không lưu được lịch. Kiểm tra lại số lượng đã đặt.")
       const saved = new Map(changes.map(d => [d.date, d]))
       setCalendarDays(previous => previous.map(d => saved.get(d.date) ?? d))
       setSavedNotice(true)

@@ -2,6 +2,12 @@ import { Body, Controller, Get, Param, Post, Put, Request } from '@nestjs/common
 
 import { Roles } from '@/shared-kernel/infrastructure/decorators/roles.decorator'
 
+import {
+  FleetHandoverDto,
+  FleetReturnDto,
+  SaveFleetVehicleDto,
+} from '@/modules/stayea/partner/dtos/fleet.dto'
+
 import { StayeaFleetService } from './stayea-fleet.service.js'
 import { StayeaPartnerService } from './stayea-partner.service.js'
 
@@ -25,7 +31,7 @@ export class StayeaFleetController {
   async save(
     @Request() req: FleetRequest,
     @Param('id') id: string,
-    @Body() input: Parameters<StayeaFleetService['save']>[2],
+    @Body() input: SaveFleetVehicleDto,
   ) {
     return this.fleet.save(await this.owner(req), id, input)
   }
@@ -33,7 +39,7 @@ export class StayeaFleetController {
   async handover(
     @Request() req: FleetRequest,
     @Param('id') id: string,
-    @Body() input: Parameters<StayeaFleetService['handover']>[3],
+    @Body() input: FleetHandoverDto,
   ) {
     return this.fleet.handover(await this.owner(req), req.user.id, id, input)
   }
@@ -41,7 +47,7 @@ export class StayeaFleetController {
   async receive(
     @Request() req: FleetRequest,
     @Param('id') id: string,
-    @Body() input: Parameters<StayeaFleetService['receive']>[2],
+    @Body() input: FleetReturnDto,
   ) {
     return this.fleet.receive(await this.owner(req), id, input)
   }

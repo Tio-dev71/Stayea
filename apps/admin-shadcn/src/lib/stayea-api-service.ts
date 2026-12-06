@@ -1613,27 +1613,50 @@ class StayeaApiService {
     }
   }
 
-  async updatePartnerService(id: string, payload: Record<string, unknown>): Promise<boolean> {
+  private async extractErrorMessage(res: Response): Promise<string | undefined> {
     try {
-      const res = await this.fetchWithAuth(`/api/stayea/partner/services/${id}`, {
+      const json = await res.json()
+      const msg = json?.detail || json?.message || json?.error?.message
+      if (Array.isArray(msg)) return msg.join(", ")
+      if (typeof msg === "string" && msg.trim()) return msg.trim()
+    } catch {
+      // ignore non-JSON responses
+    }
+    return undefined
+  }
+
+  async updatePartnerService(
+    id: string,
+    payload: Record<string, unknown>,
+    partnerId?: string
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const query = partnerId ? `?partnerId=${encodeURIComponent(partnerId)}` : ""
+      const res = await this.fetchWithAuth(`/api/stayea/partner/services/${encodeURIComponent(id)}${query}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      return res.ok
+      if (res.ok) return { ok: true }
+      return { ok: false, error: await this.extractErrorMessage(res) }
     } catch {
-      return false
+      return { ok: false }
     }
   }
 
-  async deletePartnerService(id: string): Promise<boolean> {
+  async deletePartnerService(
+    id: string,
+    partnerId?: string
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
-      const res = await this.fetchWithAuth(`/api/stayea/partner/services/${id}`, {
+      const query = partnerId ? `?partnerId=${encodeURIComponent(partnerId)}` : ""
+      const res = await this.fetchWithAuth(`/api/stayea/partner/services/${encodeURIComponent(id)}${query}`, {
         method: "DELETE",
       })
-      return res.ok
+      if (res.ok) return { ok: true }
+      return { ok: false, error: await this.extractErrorMessage(res) }
     } catch {
-      return false
+      return { ok: false }
     }
   }
 
@@ -1651,19 +1674,24 @@ class StayeaApiService {
     }
   }
 
-  async bulkUpdatePartnerInventory(payload: {
-    serviceId: string
-    dates: { date: string; isAvailable?: boolean; priceOverride?: number; totalSlots?: number; note?: string }[]
-  }): Promise<boolean> {
+  async bulkUpdatePartnerInventory(
+    payload: {
+      serviceId: string
+      dates: { date: string; isAvailable?: boolean; priceOverride?: number; totalSlots?: number; note?: string }[]
+    },
+    partnerId?: string
+  ): Promise<{ ok: boolean; error?: string }> {
     try {
-      const res = await this.fetchWithAuth(`/api/stayea/partner/inventory/bulk`, {
+      const query = partnerId ? `?partnerId=${encodeURIComponent(partnerId)}` : ""
+      const res = await this.fetchWithAuth(`/api/stayea/partner/inventory/bulk${query}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
-      return res.ok
+      if (res.ok) return { ok: true }
+      return { ok: false, error: await this.extractErrorMessage(res) }
     } catch {
-      return false
+      return { ok: false }
     }
   }
 
@@ -2035,11 +2063,31 @@ class StayeaApiService {
   /**
    * Analytics: Real-time revenue aggregation & trends
    */
-  async getReconciliationReceipts(): Promise<Array<{ reference: string; amount: string; expected: string; bookingCode: string; receivedAt: string }>> {
+  async getReconciliationReceipts(): Promise<Array<{ id: string; reference: string; amount: string; expected: string; bookingCode: string; receivedAt: string }>> {
     const response = await this.fetchWithAuth(`${this.baseUrl}/payments/admin/reconciliation`, { cache: "no-store" })
     if (!response.ok) throw new Error("Không thể tải danh sách chuyển khoản cần đối soát.")
     const body = await response.json()
     return body.data ?? body
+  }
+
+  async resolveReconciliationReceipt(
+    id: string,
+    payload: { resolution: "refunded" | "applied" | "dismissed"; note?: string }
+  ): Promise<{ ok: boolean; error?: string }> {
+    try {
+      const response = await this.fetchWithAuth(
+        `${this.baseUrl}/payments/admin/reconciliation/${encodeURIComponent(id)}/resolve`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        }
+      )
+      if (response.ok) return { ok: true }
+      return { ok: false, error: await this.extractErrorMessage(response) }
+    } catch {
+      return { ok: false }
+    }
   }
 
   async getAdminRevenueAnalytics(days: number = 7): Promise<any> {

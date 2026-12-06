@@ -4,6 +4,8 @@ import {
   Delete,
   Get,
   Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
@@ -23,6 +25,7 @@ import {
   InitiatePaymentDto,
   PaymentWebhookDto,
   RequestPayoutDto,
+  ResolveReconciliationDto,
 } from "@/modules/stayea/payment/dtos/payment.dto"
 import { StayeaPaymentService } from "@/modules/stayea/payment/stayea-payment.service"
 
@@ -103,6 +106,7 @@ export class StayeaPaymentController {
   }
 
   @Post("sepay-webhook")
+  @HttpCode(HttpStatus.OK)
   @Public()
   @ApiOperation({ summary: "SePay Banking Webhook Notification (Automatic Order Confirmation)" })
   async sepayWebhook(
@@ -157,6 +161,17 @@ export class StayeaPaymentController {
   @Roles("ADMIN")
   async reconciliation() {
     return this.paymentService.listReconciliationReceipts()
+  }
+
+  @Patch("admin/reconciliation/:id/resolve")
+  @Roles("ADMIN")
+  @ApiOperation({ summary: "Admin resolves a pending bank transfer reconciliation item" })
+  async resolveReconciliation(
+    @Param("id") id: string,
+    @Request() req: { user: { id: string } },
+    @Body() dto: ResolveReconciliationDto
+  ) {
+    return this.paymentService.resolveReconciliationReceipt(id, req.user.id, dto)
   }
 
   @Get("admin/payouts")

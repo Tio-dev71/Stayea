@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm"
 import {
   index,
   integer,
@@ -73,6 +74,11 @@ export const stayeaBookingsTable = pgTable(
     index("stayea_bookings_user_id_idx").on(table.userId),
     index("stayea_bookings_status_idx").on(table.status),
     index("stayea_bookings_type_idx").on(table.bookingType),
+    index("stayea_bookings_supply_lookup_idx").on(
+      sql`(CASE WHEN ${table.bookingType} IN ('stay','combo') THEN ${table.details}->>'stayId' WHEN ${table.bookingType} = 'transport' THEN coalesce(${table.details}->>'serviceId', ${table.details}->>'stayId', ${table.details}->'metadata'->>'catalogItemId') END)`,
+      table.startDate,
+      table.endDate
+    ),
   ]
 )
 

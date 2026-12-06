@@ -441,8 +441,13 @@ export function PartnerPortalPage({
     const service = allServices.find((item) => item.id === serviceId)
     if (!service) return
     const status = service.status === "active" ? "inactive" : "active"
-    if (!(await stayeaApi.updatePartnerService(serviceId, { status }))) {
-      toast.error("Không thể cập nhật trạng thái dịch vụ.")
+    const res = await stayeaApi.updatePartnerService(
+      serviceId,
+      { status },
+      currentProfile?.id || service.partnerId
+    )
+    if (!res.ok) {
+      toast.error(res.error || "Không thể cập nhật trạng thái dịch vụ.")
       return
     }
     setAllServices((prev) =>
@@ -452,12 +457,18 @@ export function PartnerPortalPage({
           : s
       )
     )
+    toast.success(status === "active" ? "Đã bật mở bán dịch vụ." : "Đã tạm dừng dịch vụ.")
   }
 
   // Delete Service
   const handleDeleteService = async (serviceId: string) => {
-    if (!(await stayeaApi.deletePartnerService(serviceId))) {
-      toast.error("Không thể xóa dịch vụ.")
+    const service = allServices.find((item) => item.id === serviceId)
+    const res = await stayeaApi.deletePartnerService(
+      serviceId,
+      currentProfile?.id || service?.partnerId
+    )
+    if (!res.ok) {
+      toast.error(res.error || "Không thể xóa dịch vụ.")
       return
     }
     setAllServices((prev) => prev.filter((s) => s.id !== serviceId))
@@ -469,13 +480,18 @@ export function PartnerPortalPage({
     updatedData: Partial<PartnerServiceData>
   ): Promise<boolean> => {
     try {
-      const ok = await stayeaApi.updatePartnerService(serviceId, {
-        ...updatedData,
-        price: updatedData.price ? Number(updatedData.price) : undefined,
-        originalPrice: updatedData.originalPrice ? Number(updatedData.originalPrice) : undefined,
-      })
-      if (!ok) {
-        toast.error("Không thể cập nhật dịch vụ.")
+      const service = allServices.find((item) => item.id === serviceId)
+      const res = await stayeaApi.updatePartnerService(
+        serviceId,
+        {
+          ...updatedData,
+          price: updatedData.price ? Number(updatedData.price) : undefined,
+          originalPrice: updatedData.originalPrice ? Number(updatedData.originalPrice) : undefined,
+        },
+        currentProfile?.id || service?.partnerId
+      )
+      if (!res.ok) {
+        toast.error(res.error || "Không thể cập nhật dịch vụ.")
         return false
       }
       toast.success("Đã cập nhật dịch vụ thành công!")
@@ -810,7 +826,7 @@ export function PartnerPortalPage({
             {activeTab === "inventory" && (
               <>
                 <PartnerFleet partnerId={currentProfile.id} services={currentServices} orders={currentOrders} refresh={() => loadPartnerOrders(currentProfile.id)} />
-                <PartnerInventoryCalendar services={currentServices} />
+                <PartnerInventoryCalendar partnerId={currentProfile.id} services={currentServices} />
               </>
             )}
 

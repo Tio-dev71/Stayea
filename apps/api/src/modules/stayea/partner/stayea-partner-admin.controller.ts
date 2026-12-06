@@ -14,6 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger"
 import { Roles } from "@/shared-kernel/infrastructure/decorators/roles.decorator"
 import { UseEnvelope } from "@/shared-kernel/infrastructure/decorators/use-envelope.decorator"
 
+import { AdminVerifyFleetVehicleDto } from "@/modules/stayea/partner/dtos/fleet.dto"
 import {
   AdminApproveOrderDto,
   AdminCreatePartnerDto,
@@ -35,7 +36,12 @@ export class StayeaPartnerAdminController {
   }
 
   @Patch(":partnerId/fleet/:id/verify")
-  verifyVehicle(@Param("partnerId") partnerId: string, @Param("id") id: string, @Request() req: { user: { id: string } }, @Body() input: { registrationReference: string; insuranceUntil: string }) {
+  verifyVehicle(
+    @Param("partnerId") partnerId: string,
+    @Param("id") id: string,
+    @Request() req: { user: { id: string } },
+    @Body() input: AdminVerifyFleetVehicleDto
+  ) {
     return this.fleet.verify(partnerId, id, req.user.id, input.registrationReference, input.insuranceUntil)
   }
 

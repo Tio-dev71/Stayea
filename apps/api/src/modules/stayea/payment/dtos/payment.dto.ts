@@ -156,3 +156,18 @@ export class AdminUpdatePayoutStatusDto {
   transactionRef?: string
 }
 
+export class ResolveReconciliationDto {
+  @ApiProperty({
+    enum: ["refunded", "applied", "dismissed"],
+    example: "refunded",
+  })
+  @IsEnum(["refunded", "applied", "dismissed"])
+  @IsNotEmpty()
+  resolution: "refunded" | "applied" | "dismissed"
+
+  @ApiPropertyOptional({ example: "Đã hoàn lại tiền chuyển thừa cho khách qua MBBank" })
+  @IsOptional()
+  @IsString()
+  note?: string
+}
+

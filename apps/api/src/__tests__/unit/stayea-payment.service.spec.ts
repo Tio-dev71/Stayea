@@ -470,4 +470,154 @@ describe("stayea payment service", () => {
       )
     ).rejects.toThrow(BadRequestException)
   })
+
+  it("verifies SePay API key after normalizing whitespace/prefix and rejects wrong keys", async () => {
+    const prevKey = process.env["SEPAY_API_KEY"]
+    process.env["SEPAY_API_KEY"] = "  Apikey sepay-live-secret-123  "
+    try {
+      const mockDb = {
+        select: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValue([]),
+      }
+      const service = new StayeaPaymentService(mockDb as any)
+
+      await expect(
+        service.handleSepayWebhook(
+          { transferType: "in", transferAmount: 500_000, content: "random" },
+          "Apikey wrong-key"
+        )
+      ).rejects.toThrow(UnauthorizedException)
+
+      const ignored = await service.handleSepayWebhook(
+        { transferType: "in", transferAmount: 500_000, content: "Chuyen tien noi bo" },
+        "Apikey sepay-live-secret-123"
+      )
+      expect(ignored).toMatchObject({ success: true, ignored: true, matched: false })
+    } finally {
+      if (prevKey === undefined) delete process.env["SEPAY_API_KEY"]
+      else process.env["SEPAY_API_KEY"] = prevKey
+    }
+  })
+
+  it("ignores SePay webhook when incoming accountNumber does not match VIETQR_ACCOUNT_NO", async () => {
+    const prevAcc = process.env["VIETQR_ACCOUNT_NO"]
+    const prevKey = process.env["SEPAY_API_KEY"]
+    process.env["VIETQR_ACCOUNT_NO"] = "0988776655"
+    delete process.env["SEPAY_API_KEY"]
+    try {
+      const mockDb = { select: vi.fn() }
+      const service = new StayeaPaymentService(mockDb as any)
+      const res = await service.handleSepayWebhook({
+        transferType: "in",
+        transferAmount: 500_000,
+        accountNumber: "1111222233",
+        content: "STAYEA STA-202612-ABCDEF1234567890",
+      })
+      expect(res).toMatchObject({ success: true, ignored: true })
+      expect(mockDb.select).not.toHaveBeenCalled()
+    } finally {
+      if (prevAcc === undefined) delete process.env["VIETQR_ACCOUNT_NO"]
+      else process.env["VIETQR_ACCOUNT_NO"] = prevAcc
+      if (prevKey === undefined) delete process.env["SEPAY_API_KEY"]
+      else process.env["SEPAY_API_KEY"] = prevKey
+    }
+  })
+
+  it("extracts 16-hex booking code even when bank reference like FT26 is concatenated without space", async () => {
+    const prevKey = process.env["SEPAY_API_KEY"]
+    const prevAcc = process.env["VIETQR_ACCOUNT_NO"]
+    delete process.env["SEPAY_API_KEY"]
+    process.env["VIETQR_ACCOUNT_NO"] = "0988776655"
+    try {
+      const mockBooking = {
+        id: "bk-sepay-hex",
+        bookingCode: "STA-202612-A1B2C3D4E5F67890",
+        userId: "user-1",
+        finalAmount: "150000",
+        currency: "VND",
+        status: "pending",
+        paymentStatus: "unpaid",
+        paymentMethod: "vietqr",
+        title: "Wave alpha 110",
+      }
+      let selectCall = 0
+      const mockTx = {
+        select: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockImplementation(() => {
+          selectCall++
+          if (selectCall === 1) {
+            return { for: vi.fn().mockResolvedValue([mockBooking]) }
+          }
+          return Promise.resolve([])
+        }),
+        insert: vi.fn().mockReturnValue({ values: vi.fn().mockResolvedValue([]) }),
+        update: vi.fn().mockReturnValue({
+          set: vi.fn().mockReturnValue({
+            where: vi.fn().mockReturnValue({
+              returning: vi.fn().mockResolvedValue([{ ...mockBooking, paymentStatus: "paid", status: "confirmed" }]),
+            }),
+          }),
+        }),
+      }
+      const mockDb = {
+        select: vi.fn().mockReturnThis(),
+        from: vi.fn().mockReturnThis(),
+        where: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValue([mockBooking]),
+        transaction: vi.fn().mockImplementation(async (cb) => cb(mockTx)),
+      }
+      const service = new StayeaPaymentService(mockDb as any)
+      const res = await service.handleSepayWebhook({
+        referenceCode: "FT2634099999",
+        accountNumber: "0988776655",
+        transferType: "in",
+        transferAmount: 150_000,
+        content: "MBVCB.12345.STAYEA STA202612A1B2C3D4E5F67890FT2634099999",
+      })
+      expect(res).toMatchObject({ success: true, replayed: false })
+    } finally {
+      if (prevKey === undefined) delete process.env["SEPAY_API_KEY"]
+      else process.env["SEPAY_API_KEY"] = prevKey
+      if (prevAcc === undefined) delete process.env["VIETQR_ACCOUNT_NO"]
+      else process.env["VIETQR_ACCOUNT_NO"] = prevAcc
+    }
+  })
+
+  it("resolves a pending reconciliation receipt and marks it refunded", async () => {
+    const mockPendingTx = {
+      id: "tx-reconcile-1",
+      status: "pending",
+      gatewayResponse: { reconciliationRequired: true, expectedAmount: "500000" },
+    }
+    const mockDb = {
+      select: vi.fn().mockReturnThis(),
+      from: vi.fn().mockReturnThis(),
+      where: vi.fn().mockReturnThis(),
+      limit: vi.fn().mockResolvedValue([mockPendingTx]),
+      update: vi.fn().mockReturnValue({
+        set: vi.fn().mockReturnValue({
+          where: vi.fn().mockReturnValue({
+            returning: vi.fn().mockResolvedValue([
+              { ...mockPendingTx, status: "refunded" },
+            ]),
+          }),
+        }),
+      }),
+    }
+    const service = new StayeaPaymentService(mockDb as any)
+    const res = await service.resolveReconciliationReceipt("tx-reconcile-1", "admin-1", {
+      resolution: "refunded",
+      note: "Đã hoàn tiền MBBank",
+    })
+    expect(res).toEqual({
+      success: true,
+      id: "tx-reconcile-1",
+      status: "refunded",
+      resolution: "refunded",
+    })
+  })
 })

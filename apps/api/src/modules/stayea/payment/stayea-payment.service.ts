@@ -35,6 +35,7 @@ import type {
   InitiatePaymentDto,
   PaymentWebhookDto,
   RequestPayoutDto,
+  ResolveReconciliationDto,
 } from "@/modules/stayea/payment/dtos/payment.dto"
 
 @Injectable()
@@ -157,6 +158,7 @@ export class StayeaPaymentService {
    */
   async listReconciliationReceipts() {
     return this.db.select({
+      id: stayeaPaymentTransactionsTable.id,
       reference: stayeaPaymentTransactionsTable.transactionRef,
       amount: stayeaPaymentTransactionsTable.amount,
       expected: stayeaBookingsTable.finalAmount,
@@ -167,6 +169,74 @@ export class StayeaPaymentService {
       .where(and(eq(stayeaPaymentTransactionsTable.status, "pending"),
         sql`${stayeaPaymentTransactionsTable.gatewayResponse}->>'reconciliationRequired' = 'true'`))
       .orderBy(desc(stayeaPaymentTransactionsTable.createdAt)).limit(100)
+  }
+
+  async resolveReconciliationReceipt(
+    transactionId: string,
+    adminUserId: string,
+    dto: ResolveReconciliationDto
+  ) {
+    const [existing] = await this.db
+      .select()
+      .from(stayeaPaymentTransactionsTable)
+      .where(
+        and(
+          eq(stayeaPaymentTransactionsTable.id, transactionId),
+          eq(stayeaPaymentTransactionsTable.status, "pending"),
+          sql`${stayeaPaymentTransactionsTable.gatewayResponse}->>'reconciliationRequired' = 'true'`
+        )
+      )
+      .limit(1)
+
+    if (!existing) {
+      throw new NotFoundException({
+        code: ErrorCode.RESOURCE_NOT_FOUND,
+        message: "Không tìm thấy giao dịch cần đối soát hoặc giao dịch đã được xử lý.",
+      })
+    }
+
+    const nextStatus =
+      dto.resolution === "refunded"
+        ? "refunded"
+        : dto.resolution === "applied"
+          ? "success"
+          : "failed"
+
+    const [updated] = await this.db
+      .update(stayeaPaymentTransactionsTable)
+      .set({
+        status: nextStatus,
+        gatewayResponse: {
+          ...(existing.gatewayResponse || {}),
+          reconciliationRequired: false,
+          reconciliationResolved: true,
+          reconciliationResolution: dto.resolution,
+          reconciliationNote: dto.note?.trim() || null,
+          reconciliationResolvedBy: adminUserId,
+          reconciliationResolvedAt: new Date().toISOString(),
+        },
+      })
+      .where(
+        and(
+          eq(stayeaPaymentTransactionsTable.id, existing.id),
+          eq(stayeaPaymentTransactionsTable.status, "pending")
+        )
+      )
+      .returning()
+
+    if (!updated) {
+      throw new NotFoundException({
+        code: ErrorCode.RESOURCE_NOT_FOUND,
+        message: "Giao dịch đối soát đã được xử lý trước đó.",
+      })
+    }
+
+    return {
+      success: true,
+      id: updated.id,
+      status: updated.status,
+      resolution: dto.resolution,
+    }
   }
 
   async initiatePayment(userId: string, dto: InitiatePaymentDto) {
@@ -464,7 +534,10 @@ export class StayeaPaymentService {
     )
 
     // 1. Mandatory API Key verification (fail-closed in production)
-    const configuredApiKey = process.env["SEPAY_API_KEY"]
+    const configuredApiKey = (process.env["SEPAY_API_KEY"] || "")
+      .trim()
+      .replace(/^(Apikey|Bearer)\s+/i, "")
+      .trim()
     if (process.env["NODE_ENV"] === "production" && !configuredApiKey) {
       throw new UnauthorizedException({
         code: ErrorCode.UNAUTHORIZED,
@@ -472,8 +545,10 @@ export class StayeaPaymentService {
       })
     }
     if (configuredApiKey) {
-      const auth = authHeader || ""
-      const cleanToken = auth.replace(/^(Apikey|Bearer)\s+/i, "").trim()
+      const cleanToken = (authHeader || "")
+        .trim()
+        .replace(/^(Apikey|Bearer)\s+/i, "")
+        .trim()
       const tokenBuf = Buffer.from(cleanToken)
       const keyBuf = Buffer.from(configuredApiKey)
       if (
@@ -491,6 +566,7 @@ export class StayeaPaymentService {
     if (transferType === "out") {
       return {
         success: true,
+        ignored: true,
         message: "Giao dịch chuyển tiền ra - bỏ qua xử lý đơn đặt",
       }
     }
@@ -498,31 +574,53 @@ export class StayeaPaymentService {
     if (transferType !== "in" || !Number.isSafeInteger(transferAmount) || transferAmount <= 0) {
       throw new BadRequestException("Thông tin tiền vào không hợp lệ.")
     }
+
+    // 2b. Ensure transfer arrived in the configured Stayea collection account when accountNumber is provided
+    const expectedAccount = (process.env["VIETQR_ACCOUNT_NO"] || "").replace(/[\s.-]/g, "")
+    const incomingAccount = String(payload?.accountNumber || "").replace(/[\s.-]/g, "")
+    if (expectedAccount && incomingAccount && incomingAccount !== expectedAccount) {
+      this.logger.warn(
+        `[SePay Webhook] Ignored transfer for mismatched account=${incomingAccount} (expected=${expectedAccount})`
+      )
+      return {
+        success: true,
+        ignored: true,
+        message: "Giao dịch thuộc tài khoản ngân hàng khác - bỏ qua xử lý đơn đặt",
+      }
+    }
+
     const rawContent = `${payload?.content || ""} ${payload?.description || ""} ${payload?.code || ""}`.trim()
 
-    // 3. Extract Booking Code from transfer content (e.g., "STAYEA STA-202611-6171", "STA 202611 6171", "STA2026116171")
-    let extractedCode: string | null = null
-    const staMatch = rawContent.match(/STA[-_\s]?(\d{6})[-_\s]?([0-9A-F]{16}|\d{4})(?![0-9A-F])/i)
-    if (staMatch && staMatch[1] && staMatch[2]) {
-      extractedCode = `STA-${staMatch[1]}-${staMatch[2].toUpperCase()}`
-    } else {
-      const simpleMatch = rawContent.match(/STA\s*([A-Z0-9-]+)/i)
-      if (simpleMatch && simpleMatch[1]) {
-        extractedCode = `STA-${simpleMatch[1].trim().replace(/^STA[-_]?/i, "")}`
+    // 3. Extract Booking Code candidates from transfer content
+    // Matches 16-hex codes (STA-YYYYMM-XXXXXXXXXXXXXXXX) even when bank refs like FT26... are concatenated directly,
+    // plus legacy 4-digit codes (STA-YYYYMM-1234).
+    const candidates: string[] = []
+    const hexMatch = rawContent.match(/STA[-_\s]?(\d{6})[-_\s]?([0-9A-F]{16})/i)
+    if (hexMatch?.[1] && hexMatch[2]) {
+      candidates.push(`STA-${hexMatch[1]}-${hexMatch[2].toUpperCase()}`)
+    }
+    const legacyMatch = rawContent.match(/STA[-_\s]?(\d{6})[-_\s]?(\d{4})(?!\d)/i)
+    if (legacyMatch?.[1] && legacyMatch[2]) {
+      const legacyCode = `STA-${legacyMatch[1]}-${legacyMatch[2]}`
+      if (!candidates.includes(legacyCode)) candidates.push(legacyCode)
+    }
+    if (candidates.length === 0) {
+      const simpleMatch = rawContent.match(/STA[-_\s]?([A-Z0-9-]+)/i)
+      if (simpleMatch?.[1]) {
+        candidates.push(`STA-${simpleMatch[1].trim().replace(/^STA[-_]?/i, "").toUpperCase()}`)
       }
     }
 
     // 4. Lookup booking in stayeaBookingsTable
     let booking: any = null
-    if (extractedCode) {
+    if (candidates.length > 0) {
       const [found] = await this.db
         .select()
         .from(stayeaBookingsTable)
         .where(
           or(
-            eq(stayeaBookingsTable.bookingCode, extractedCode),
-
-            eq(stayeaBookingsTable.id, extractedCode)
+            inArray(stayeaBookingsTable.bookingCode, candidates),
+            inArray(stayeaBookingsTable.id, candidates)
           )
         )
         .limit(1)
@@ -532,7 +630,9 @@ export class StayeaPaymentService {
     if (!booking) {
       this.logger.warn(`[SePay Webhook] No matching booking found for content: "${rawContent}"`)
       return {
-        success: false,
+        success: true,
+        ignored: true,
+        matched: false,
         message: `Không tìm thấy đơn đặt phòng cho nội dung giao dịch: "${rawContent}"`,
       }
     }

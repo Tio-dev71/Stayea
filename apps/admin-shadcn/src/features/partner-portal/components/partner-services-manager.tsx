@@ -102,6 +102,19 @@ export function PartnerServicesManager({
         </div>
       </div>
 
+      {/* Partner Approval Notice */}
+      {profile.status !== "approved" && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+          <p className="font-semibold">
+            Hồ sơ cơ sở &ldquo;{profile.businessName}&rdquo; đang ở trạng thái chờ Admin xác minh.
+          </p>
+          <p className="mt-1 text-amber-800">
+            Bạn vẫn có thể tạo trước dịch vụ và khai báo đội xe, nhưng chỉ có thể bật trạng thái{" "}
+            <strong>Đang mở bán</strong> sau khi Admin STAYEA duyệt hồ sơ đối tác.
+          </p>
+        </div>
+      )}
+
       {/* Services Grid */}
       {filteredServices.length === 0 ? (
         <div className="text-center py-16 bg-white rounded-2xl border border-dashed border-slate-200 shadow-xs">
@@ -126,6 +139,7 @@ export function PartnerServicesManager({
           {filteredServices.map((service) => {
             const badge = getServiceBadge(service.serviceType)
             const isActive = service.status === "active"
+            const isPendingApproval = service.status === "pending_approval"
             const totalUnits = Number(service.attributes?.totalUnits) || Number(service.attributes?.capacity) || 1
             const imageCount = Array.isArray(service.images) ? service.images.length : 1
 
@@ -166,14 +180,27 @@ export function PartnerServicesManager({
                     {/* Status Toggle Switch */}
                     <button
                       onClick={() => onToggleStatus(service.id)}
+                      title={
+                        isPendingApproval && profile.status !== "approved"
+                          ? "Hồ sơ đối tác cần được Admin duyệt trước khi bật mở bán"
+                          : undefined
+                      }
                       className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 backdrop-blur-md border transition-colors cursor-pointer shadow-xs ${
                         isActive
                           ? "bg-white/95 text-emerald-800 border-emerald-300"
-                          : "bg-white/95 text-slate-600 border-slate-300"
+                          : isPendingApproval
+                            ? "bg-amber-50/95 text-amber-800 border-amber-300"
+                            : "bg-white/95 text-slate-600 border-slate-300"
                       }`}
                     >
                       <Power className="w-3 h-3" />
-                      <span>{isActive ? "Đang mở bán" : "Đã tạm dừng"}</span>
+                      <span>
+                        {isActive
+                          ? "Đang mở bán"
+                          : isPendingApproval
+                            ? "Chờ Admin duyệt"
+                            : "Đã tạm dừng"}
+                      </span>
                     </button>
                   </div>
 

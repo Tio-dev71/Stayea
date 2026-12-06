@@ -75,6 +75,14 @@ export function PartnerInventoryCalendar({
   const [isSyncing, setIsSyncing] = useState(false)
 
   const activeService = services.find((s) => s.id === selectedServiceId) || services[0]
+  const effectiveServiceId = activeService?.id || ""
+
+  // Keep selectedServiceId in sync when services load asynchronously or partner branch changes
+  useEffect(() => {
+    if (effectiveServiceId && effectiveServiceId !== selectedServiceId) {
+      setSelectedServiceId(effectiveServiceId)
+    }
+  }, [effectiveServiceId, selectedServiceId])
 
   const serviceTotalUnits =
     Number(activeService?.attributes?.totalUnits) ||
@@ -93,7 +101,7 @@ export function PartnerInventoryCalendar({
   // Update batch slots when activeService changes
   useEffect(() => {
     setBatchSlots(serviceTotalUnits)
-  }, [selectedServiceId, serviceTotalUnits])
+  }, [effectiveServiceId, serviceTotalUnits])
 
   // Generate dynamic calendar slots for active month & year
   const [calendarDays, setCalendarDays] = useState<DaySlot[]>(() =>
@@ -106,7 +114,7 @@ export function PartnerInventoryCalendar({
 
   // Load backend inventory records for selected service and month
   useEffect(() => {
-    if (!selectedServiceId) return
+    if (!effectiveServiceId) return
     let isCancelled = false
 
     const baseDays = buildDaysForMonth(currentYear, currentMonthIndex, serviceTotalUnits)
@@ -114,7 +122,7 @@ export function PartnerInventoryCalendar({
 
     async function loadInventory() {
       try {
-        const records = await stayeaApi.getPartnerInventory(selectedServiceId, baseDays[0]?.date, baseDays.at(-1)?.date)
+        const records = await stayeaApi.getPartnerInventory(effectiveServiceId, baseDays[0]?.date, baseDays.at(-1)?.date)
         if (isCancelled || !Array.isArray(records) || records.length === 0) {
           return
         }
@@ -149,16 +157,19 @@ export function PartnerInventoryCalendar({
     return () => {
       isCancelled = true
     }
-  }, [selectedServiceId, serviceTotalUnits, currentYear, currentMonthIndex, fleetRevision])
+  }, [effectiveServiceId, serviceTotalUnits, currentYear, currentMonthIndex, fleetRevision])
 
   async function saveChanges(changes: DaySlot[]) {
-    if (isSyncing || !selectedServiceId || !changes.length) return
+    if (isSyncing || !changes.length) return
+    if (!effectiveServiceId) {
+      toast.error("Chưa chọn dịch vụ để cập nhật lịch.")
+      return
+    }
     setIsSyncing(true)
     try {
       const dates = changes.map(d => ({ date: d.date, isAvailable: d.isAvailable, totalSlots: d.slots }))
-      const activeService = services.find((s) => s.id === selectedServiceId)
       const res = await stayeaApi.bulkUpdatePartnerInventory(
-        { serviceId: selectedServiceId, dates },
+        { serviceId: effectiveServiceId, dates },
         partnerId || activeService?.partnerId
       )
       if (!res.ok) throw new Error(res.error || "Không lưu được lịch. Kiểm tra lại số lượng đã đặt.")
@@ -174,20 +185,28 @@ export function PartnerInventoryCalendar({
   const toggleDayAvailability = (index: number, event: React.MouseEvent) => {
     event.stopPropagation()
     const day = calendarDays[index]
-    if (day) void saveChanges([{ ...day, isAvailable: !day.isAvailable, slots: day.slots || serviceTotalUnits }])
+    if (!day) return
+    const currentlyOpen = day.isAvailable && day.slots > 0
+    const nextAvailable = !currentlyOpen
+    const nextSlots = nextAvailable ? (day.slots > 0 ? day.slots : serviceTotalUnits) : day.slots
+    void saveChanges([{ ...day, isAvailable: nextAvailable, slots: nextSlots }])
   }
   const adjustDaySlots = (index: number, delta: number, event: React.MouseEvent) => {
     event.stopPropagation()
     const day = calendarDays[index]
-    if (day) {
-      const slots = Math.max(day.booked ?? 0, day.slots + delta)
-      if (delta > 0 && day.fleetCapacity !== undefined && slots > day.fleetCapacity) {
-        toast.info(
-          `Đã lưu hạn mức ${slots} ${unitName}, nhưng số xe mở bán thực tế đang giới hạn ở ${day.fleetCapacity} ${unitName} theo số biển số đã được Admin xác minh & còn hạn bảo hiểm.`
-        )
-      }
-      void saveChanges([{ ...day, slots, isAvailable: slots > 0 }])
+    if (!day) return
+    const booked = day.booked ?? 0
+    if (delta < 0 && day.slots <= booked && booked > 0) {
+      toast.info(`Ngày ${day.date} đã có ${booked} ${unitName} được đặt, không thể giảm thấp hơn.`)
+      return
     }
+    const slots = Math.max(booked, day.slots + delta)
+    if (delta > 0 && day.fleetCapacity !== undefined && slots > day.fleetCapacity) {
+      toast.info(
+        `Đã lưu hạn mức ${slots} ${unitName}, nhưng số xe mở bán thực tế đang giới hạn ở ${day.fleetCapacity} ${unitName} theo số biển số đã được Admin xác minh & còn hạn bảo hiểm.`
+      )
+    }
+    void saveChanges([{ ...day, slots, isAvailable: slots > 0 }])
   }
   const handleApplyBatchSlots = () => void saveChanges(calendarDays.map(day => ({ ...day, slots: batchSlots, isAvailable: true })))
   const handleBulkOpenWeekend = () => void saveChanges(calendarDays.filter(day => day.isWeekend).map(day => ({ ...day, isAvailable: true, slots: day.slots || serviceTotalUnits })))
@@ -218,7 +237,7 @@ export function PartnerInventoryCalendar({
               Chọn dịch vụ điều chỉnh lịch & tồn chỗ:
             </label>
             <select
-              value={selectedServiceId}
+              value={effectiveServiceId}
               onChange={(e) => setSelectedServiceId(e.target.value)}
               className="mt-1 bg-slate-50 border border-slate-200 text-sm font-bold text-slate-900 rounded-xl px-3.5 py-2 focus:outline-none focus:border-emerald-600 w-full md:w-auto shadow-xs"
             >

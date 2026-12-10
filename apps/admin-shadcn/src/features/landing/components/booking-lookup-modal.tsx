@@ -37,6 +37,25 @@ export function BookingLookupModal({
   initialContact = "",
   onClose,
 }: BookingLookupModalProps) {
+  const dialogRef = React.useRef<HTMLDialogElement>(null)
+  const pressedOutside = React.useRef(false)
+  const id = React.useId()
+
+  React.useLayoutEffect(() => {
+    const dialog = dialogRef.current
+    if (!open || !dialog) return
+    // The native modal layer is positioned against the viewport, even inside the sticky header.
+    dialog.showModal()
+    const root = document.documentElement
+    const previousOverflow = root.style.overflow
+    root.style.overflow = "hidden"
+    return () => {
+      dialog.close()
+      root.style.overflow = previousOverflow
+      pressedOutside.current = false
+    }
+  }, [open])
+
   const [code, setCode] = React.useState(initialCode)
   const [contact, setContact] = React.useState(initialContact)
   const [isLoading, setIsLoading] = React.useState(false)
@@ -103,15 +122,24 @@ export function BookingLookupModal({
   const badge = ticket ? STATUS_BADGE[ticket.status] || STATUS_BADGE.pending : null
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
-        <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={id + "-title"}
+      onCancel={event => { event.preventDefault(); onClose() }}
+      onPointerDown={event => { pressedOutside.current = event.target === event.currentTarget }}
+      onClick={event => {
+        if (pressedOutside.current && event.target === event.currentTarget) onClose()
+      }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none items-center justify-center overflow-hidden border-0 bg-transparent p-4 open:flex backdrop:bg-slate-950/60 backdrop:backdrop-blur-xs"
+    >
+      <div className="flex max-h-full min-h-0 w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-white shadow-2xl border border-slate-200 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 duration-150">
+        <div className="p-5 shrink-0 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#0c3b40] text-white flex items-center justify-center">
               <Ticket className="w-4 h-4" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900">Tra cứu đơn & E-Ticket QR</h3>
+              <h3 id={id + "-title"} className="text-sm font-bold text-slate-900">Tra cứu đơn & E-Ticket QR</h3>
               <p className="text-[11px] text-slate-500">Kiểm tra trạng thái phòng, xe đưa đón & mã QR lên xe</p>
             </div>
           </div>
@@ -119,21 +147,22 @@ export function BookingLookupModal({
             type="button"
             onClick={onClose}
             aria-label="Đóng tra cứu"
-            className="p-1.5 rounded-full hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 transition-colors"
+            className="grid size-10 shrink-0 place-items-center rounded-full hover:bg-slate-200/70 text-slate-500 hover:text-slate-800 transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5">
           <form onSubmit={handleLookup} className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label htmlFor={id + "-code"} className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Mã đặt chỗ STAYEA *
                 </label>
                 <input
                   type="text"
+                  id={id + "-code"}
                   value={code}
                   onChange={(e) => setCode(e.target.value.toUpperCase())}
                   placeholder="VD: STA-202611-1234"
@@ -141,11 +170,12 @@ export function BookingLookupModal({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                <label htmlFor={id + "-contact"} className="block text-[11px] font-semibold text-slate-600 mb-1">
                   Số điện thoại hoặc Email *
                 </label>
                 <input
                   type="text"
+                  id={id + "-contact"}
                   value={contact}
                   onChange={(e) => setContact(e.target.value)}
                   placeholder="SĐT hoặc email đặt đơn"
@@ -291,6 +321,6 @@ export function BookingLookupModal({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

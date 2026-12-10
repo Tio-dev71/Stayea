@@ -15,7 +15,7 @@ import {
   rentalHandoversTable,
   stayeaBookingsTable,
 } from '@workspace/database'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 
 import { DB_TOKEN } from '@/app/database/db.port';
 import type { DrizzleDb } from '@/app/database/db.port';
@@ -48,6 +48,17 @@ export class StayeaFleetService {
       .from(fleetVehiclesTable)
       .where(eq(fleetVehiclesTable.serviceId, serviceId))
       .orderBy(fleetVehiclesTable.plate)
+  }
+
+  async openOrderHandovers(partnerId: string, serviceId: string) {
+    await this.service(this.db, partnerId, serviceId)
+    return this.db.select({
+      orderId: rentalHandoversTable.orderId,
+      vehicleId: rentalHandoversTable.vehicleId,
+      returnedAt: rentalHandoversTable.returnedAt,
+    }).from(rentalHandoversTable)
+      .innerJoin(partnerOrdersTable, eq(partnerOrdersTable.id, rentalHandoversTable.orderId))
+      .where(and(eq(partnerOrdersTable.serviceId, serviceId), eq(partnerOrdersTable.status, 'in_progress')))
   }
 
   async reviewList(partnerId: string) {
@@ -214,14 +225,13 @@ export class StayeaFleetService {
         .limit(1)
       if (!order) throw new NotFoundException('Không tìm thấy đơn.')
       await lockSupply(tx, order.serviceId)
-      const [existing] = await tx
+      const handovers = await tx
         .select()
         .from(rentalHandoversTable)
         .where(eq(rentalHandoversTable.orderId, orderId))
-      if (existing && existing.vehicleId === input.vehicleId && !existing.returnedAt)
-        return existing
-      if (order.quantity !== 1 && !order.bookingId)
-        throw new BadRequestException('Cần tách đơn bàn giao theo từng xe.')
+      const existing = handovers.find(row => row.vehicleId === input.vehicleId)
+      if (existing) return existing
+      if (handovers.length >= order.quantity) throw new ConflictException('Đã giao đủ số xe của đơn.')
       if (order.bookingId) {
         const [booking] = await tx
           .select()
@@ -259,7 +269,7 @@ export class StayeaFleetService {
         .where(
           and(
             eq(partnerOrdersTable.id, orderId),
-            eq(partnerOrdersTable.status, 'partner_accepted'),
+            inArray(partnerOrdersTable.status, ['partner_accepted', 'in_progress']),
           ),
         )
         .returning()
@@ -296,7 +306,7 @@ export class StayeaFleetService {
   async receive(
     partnerId: string,
     orderId: string,
-    input: { note: string; maintenance: boolean; cashCollected: boolean },
+    input: { vehicleId?: string; note: string; maintenance: boolean; cashCollected: boolean },
   ) {
     if (!input.note?.trim() || typeof input.maintenance !== 'boolean')
       throw new BadRequestException('Vui lòng ghi tình trạng xe khi nhận lại.')
@@ -307,13 +317,17 @@ export class StayeaFleetService {
         .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.partnerId, partnerId)))
       if (!order) throw new NotFoundException('Không tìm thấy đơn.')
       await lockSupply(tx, order.serviceId)
-      const [handover] = await tx
+      const handovers = await tx
         .select()
         .from(rentalHandoversTable)
         .where(eq(rentalHandoversTable.orderId, orderId))
+      if (order.quantity > 1 && !input.vehicleId) throw new BadRequestException('Chọn biển số xe trả.')
+      const handover = input.vehicleId ? handovers.find(h => h.vehicleId === input.vehicleId) : handovers[0]
       if (!handover) throw new ConflictException('Xe chưa được bàn giao.')
       if (handover.returnedAt) return handover
-      if (order.bookingId) {
+      const finalReturn = handovers.length === order.quantity &&
+        handovers.every(row => row.vehicleId === handover.vehicleId || row.returnedAt !== null)
+      if (finalReturn && order.bookingId) {
         const [booking] = await tx
           .select()
           .from(stayeaBookingsTable)
@@ -336,7 +350,7 @@ export class StayeaFleetService {
         .update(fleetVehiclesTable)
         .set({ status: input.maintenance ? 'maintenance' : 'available' })
         .where(eq(fleetVehiclesTable.id, handover.vehicleId))
-      await tx
+      if (finalReturn) await tx
         .update(partnerOrdersTable)
         .set({ status: 'completed' })
         .where(eq(partnerOrdersTable.id, order.id))
@@ -344,7 +358,7 @@ export class StayeaFleetService {
         await tx
           .update(rentalHandoversTable)
           .set({ returnedAt: new Date(), returnNote: input.note.trim() })
-          .where(eq(rentalHandoversTable.orderId, orderId))
+          .where(and(eq(rentalHandoversTable.orderId, orderId), eq(rentalHandoversTable.vehicleId, handover.vehicleId)))
           .returning()
       )[0]
     }).then((returned) => {

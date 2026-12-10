@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { index, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
+import { index, pgTable, primaryKey, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core'
 
 import { partnerOrdersTable, partnerServicesTable } from './partner.schema'
 
@@ -26,7 +26,7 @@ export const rentalHandoversTable = pgTable(
   'stayea_rental_handovers',
   {
     orderId: text('order_id')
-      .primaryKey()
+      .notNull()
       .references(() => partnerOrdersTable.id),
     vehicleId: text('vehicle_id')
       .notNull()
@@ -39,6 +39,7 @@ export const rentalHandoversTable = pgTable(
     returnNote: text('return_note'),
   },
   (t) => [
+    primaryKey({ columns: [t.orderId, t.vehicleId], name: 'stayea_rental_handovers_pkey' }),
     uniqueIndex('stayea_rental_vehicle_handover_idx').on(t.vehicleId, t.handedOverAt),
     uniqueIndex('stayea_rental_active_vehicle_idx')
       .on(t.vehicleId)

@@ -81,6 +81,7 @@ export interface PackageItem {
 }
 
 export interface CreateBookingPayload {
+  quantity?: number
   requestId?: string
   bookingType: "stay" | "flight" | "experience" | "package" | "combo" | "transport"
   title: string

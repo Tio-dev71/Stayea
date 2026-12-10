@@ -22,6 +22,8 @@ import {
 import type { DestinationSuggestion } from "@/lib/stayea-api-service"
 import { PHU_QUOC_DESTINATIONS, stayeaApi } from "@/lib/stayea-api-service"
 
+import { calendarDay } from "../booking-search"
+
 export type SearchTabType = "stay" | "experience" | "package" | "transport"
 
 interface SearchWidgetProps {
@@ -32,7 +34,6 @@ interface GuestConfig {
   adults: number
   children: number
   infants: number
-  rooms: number
 }
 
 // Vietnamese month names
@@ -115,7 +116,6 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
     adults: 2,
     children: 0,
     infants: 0,
-    rooms: 1,
   })
   const [guestPopoverOpen, setGuestPopoverOpen] = React.useState<boolean>(false)
 
@@ -128,6 +128,9 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
   const [pickupDropdownOpen, setPickupDropdownOpen] = React.useState<boolean>(false)
   const [serviceType, setServiceType] = React.useState<string>("Đưa đón sân bay")
   const [serviceDropdownOpen, setServiceDropdownOpen] = React.useState<boolean>(false)
+
+  const [vehicleQuantity, setVehicleQuantity] = React.useState(1)
+  const rental = serviceType.startsWith("Thuê")
 
   // Close popovers on outside click
   React.useEffect(() => {
@@ -164,13 +167,10 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
 
   // Guest Summary String
   const guestSummaryString = React.useMemo(() => {
-    const totalPeople = guests.adults + guests.children
+    const totalPeople = guests.adults + guests.children + guests.infants
     const parts: string[] = [`${totalPeople} khách`]
     if (guests.children > 0) {
       parts.push(`(${guests.adults} lớn, ${guests.children} trẻ)`)
-    }
-    if (guests.rooms > 1) {
-      parts.push(`· ${guests.rooms} phòng`)
     }
     return parts.join(" ")
   }, [guests])
@@ -221,7 +221,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
   function handleDateClick(date: Date, isPast: boolean) {
     if (isPast) return
 
-    if (activeTab === "experience") {
+    if (activeTab === "experience" || (activeTab === "transport" && !rental)) {
       // Single date selection
       setStartDate(date)
       setEndDate(null)
@@ -283,12 +283,27 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault()
 
+    if (activeTab === "stay" || (activeTab === "transport" && !serviceType.includes("máy bay"))) {
+      if (!startDate || ((activeTab === "stay" || rental) && !endDate)) {
+        setDatePopoverOpen(true)
+        return
+      }
+      const params = new URLSearchParams({start: calendarDay(startDate), end: calendarDay(endDate || startDate)})
+      if (activeTab === "stay") {
+        params.set("adults", String(guests.adults))
+        params.set("children", String(guests.children + guests.infants))
+        params.set("ages", [...Array(guests.children).fill(3), ...Array(guests.infants).fill(0)].join(","))
+        if (destination !== "Phú Quốc, Việt Nam") params.set("destination", selectedDestObj?.name || destination)
+      } else {
+        params.set("category", rental ? (serviceType.includes("máy") ? "motorbike-rental" : "car-rental") : serviceType.includes("riêng") ? "private-driver" : "airport-transfer")
+        params.set("pickup", pickupPoint)
+        if (rental) params.set("quantity", String(vehicleQuantity))
+      }
+      window.location.assign("/" + activeTab + "?" + params)
+      return
+    }
     // Trigger API query in background to pre-warm cache
-    if (activeTab === "stay") {
-      stayeaApi.getAccommodations({
-        search: destination === "Phú Quốc, Việt Nam" ? undefined : destination,
-      }).catch(() => {})
-    } else if (activeTab === "experience") {
+    if (activeTab === "experience") {
       stayeaApi.getExperiences({
         search: destination === "Phú Quốc, Việt Nam" ? undefined : destination,
       }).catch(() => {})
@@ -299,10 +314,6 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
     }
 
     if (onNavigate) {
-      if (activeTab === "stay") {
-        onNavigate("stay", selectedDestObj?.name || destination)
-        return
-      }
       if (activeTab === "experience") {
         onNavigate("experience")
         return
@@ -346,7 +357,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
             setDestPopoverOpen(false)
             setDatePopoverOpen(false)
           }}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none shrink-0 ${
             activeTab === "stay"
               ? "bg-[#0c3b40] text-white shadow-sm"
               : "text-slate-700 hover:text-[#0c3b40] hover:bg-slate-50"
@@ -363,7 +374,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
             setDestPopoverOpen(false)
             setDatePopoverOpen(false)
           }}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none shrink-0 ${
             activeTab === "experience"
               ? "bg-[#0c3b40] text-white shadow-sm"
               : "text-slate-700 hover:text-[#0c3b40] hover:bg-slate-50"
@@ -380,7 +391,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
             setDestPopoverOpen(false)
             setDatePopoverOpen(false)
           }}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none shrink-0 ${
             activeTab === "package"
               ? "bg-[#0c3b40] text-white shadow-sm"
               : "text-slate-700 hover:text-[#0c3b40] hover:bg-slate-50"
@@ -397,7 +408,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
             setDestPopoverOpen(false)
             setDatePopoverOpen(false)
           }}
-          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all shrink-0 ${
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors duration-150 motion-reduce:transition-none shrink-0 ${
             activeTab === "transport"
               ? "bg-[#0c3b40] text-white shadow-sm"
               : "text-slate-700 hover:text-[#0c3b40] hover:bg-slate-50"
@@ -472,14 +483,17 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
               <CalendarIcon className="w-4 h-4 text-slate-400 shrink-0" />
               <div>
                 <span className="block text-[9.5px] font-medium text-slate-400 uppercase tracking-wider leading-none mb-0.5">
-                  Ngày đi
+                  {rental ? "Nhận – trả xe" : "Ngày đi"}
                 </span>
                 <span className="text-[12px] font-semibold text-slate-800 leading-tight">
-                  {startDate ? formatDateVN(startDate) : "Chọn ngày"}
+                  {startDate ? formatDateVN(startDate) : "Chọn ngày"}{rental && endDate ? " – " + formatDateVN(endDate) : ""}
                 </span>
               </div>
             </div>
 
+            {rental && <label className="px-3 text-xs font-medium">Số xe
+              <input type="number" min={1} max={99} required value={vehicleQuantity} onChange={e => setVehicleQuantity(Number(e.target.value))} className="block w-16 rounded border px-2 py-1" />
+            </label>}
             {/* Field 3: Loại dịch vụ */}
             <div className="relative px-3.5 py-1.5 flex-1 flex items-center gap-2.5 hover:bg-slate-50/60 transition-colors">
               <Car className="w-4 h-4 text-slate-400 shrink-0" />
@@ -771,7 +785,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
                     Khách & Phòng
                   </span>
                   <span className="text-[12px] font-semibold text-slate-800 leading-tight">
-                    {guests.adults + guests.children} khách · {guests.rooms}P
+                    {guestSummaryString}
                   </span>
                 </div>
                 <ChevronDown className="w-3 h-3 text-slate-400 ml-1" />
@@ -1137,34 +1151,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
               </div>
             </div>
 
-            {/* Phòng */}
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              <div>
-                <div className="text-xs font-semibold text-slate-800">Số lượng phòng</div>
-                <div className="text-[10px] text-slate-400">Phòng lưu trú</div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={guests.rooms <= 1}
-                  onClick={() => setGuests((g) => ({ ...g, rooms: Math.max(1, g.rooms - 1) }))}
-                  className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed"
-                >
-                  <Minus className="w-3.5 h-3.5" />
-                </button>
-                <span className="w-5 text-center text-xs font-bold text-slate-800">
-                  {guests.rooms}
-                </span>
-                <button
-                  type="button"
-                  disabled={guests.rooms >= 8}
-                  onClick={() => setGuests((g) => ({ ...g, rooms: g.rooms + 1 }))}
-                  className="w-7 h-7 rounded-lg border border-slate-200 flex items-center justify-center hover:bg-slate-100 disabled:opacity-30"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
+            {activeTab === "stay" && <p className="text-xs text-slate-600">Mỗi đơn giữ một phòng hoặc một căn theo dịch vụ đã chọn.</p>}
           </div>
 
           <button

@@ -1,5 +1,6 @@
 "use client"
 
+import { bookingSearch, calendarDay } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
 import { getToken, getUser } from "@/lib/token"
@@ -248,24 +249,22 @@ export function ServiceDetailPage({
   const [galleryCategory, setGalleryCategory] = React.useState<string>("all")
 
   // Booking calculations & dates
-  const [checkInDate, setCheckInDate] = React.useState(() => {
-    const date = new Date()
-    date.setDate(date.getDate() + 1)
-    return date.toISOString().slice(0, 10)
+  const [search] = React.useState(() => bookingSearch(typeof window === "undefined" ? "" : window.location.search))
+  const [checkInDate, setCheckInDate] = React.useState(search.start)
+  const [checkOutDate, setCheckOutDate] = React.useState(search.end)
+  const [adultCount, setAdultCount] = React.useState(search.adults)
+  const [childCount, setChildCount] = React.useState(type === "stay" ? search.children : 0)
+  const [childAges, setChildAges] = React.useState<number[]>(() => {
+    const values = typeof window === "undefined" ? [] : new URLSearchParams(window.location.search).get("ages")?.split(",") || []
+    return Array.from({length: childCount}, (_, i) => {
+      const age = Number(values[i])
+      return Number.isInteger(age) && age >= 0 && age <= 11 ? age : 3
+    })
   })
-  const [checkOutDate, setCheckOutDate] = React.useState(() => {
-    const date = new Date()
-    date.setDate(date.getDate() + 4)
-    return date.toISOString().slice(0, 10)
-  })
-
-  // Adult & Child breakdown (iVIVU parity)
-  const [adultCount, setAdultCount] = React.useState(2)
-  const [childCount, setChildCount] = React.useState(0)
-  const [childAges, setChildAges] = React.useState<number[]>([])
+  const [vehicleQuantity, setVehicleQuantity] = React.useState(search.quantity)
 
   const handleChildCountChange = (newCount: number) => {
-    const count = Math.max(0, Math.min(6, newCount))
+    const count = Math.max(0, Math.min(15, newCount))
     setChildCount(count)
     setChildAges((prev) => {
       if (count > prev.length) {
@@ -302,7 +301,10 @@ export function ServiceDetailPage({
       }
     }).catch(() => {})
   }, [])
-  const [customerNotes, setCustomerNotes] = React.useState("")
+  const [customerNotes, setCustomerNotes] = React.useState(() => {
+    const pickup = typeof window !== "undefined" && type === "transport" && new URLSearchParams(window.location.search).get("pickup")
+    return pickup ? "Điểm nhận mong muốn: " + pickup : ""
+  })
   const [paymentMethod, setPaymentMethod] = React.useState("vietqr")
 
   // Copy share link with deep-link query params
@@ -372,11 +374,24 @@ export function ServiceDetailPage({
   const byTrip = type === "transport" && !/ngày|day/i.test(normalizedUnit)
   const endDate = byTrip ? checkInDate : checkOutDate
   const unitsCount = type === "stay" || (type === "transport" && !byTrip) ? numberOfNights : type === "experience" ? totalGuests : 1
-  const quoteKey = new URLSearchParams({ kind: type, id: activeItem.id || "", start: checkInDate, end: endDate, guests: String(totalGuests) }).toString()
+  const quantity = type === "transport" && !byTrip ? vehicleQuantity : 1
+  React.useEffect(() => {
+    if (!supplyBooking || !activeItem.id || window.location.pathname !== "/service-detail") return
+    const url = new URL(window.location.href)
+    if (url.searchParams.get("id") !== activeItem.id) return
+    for (const [key, value] of Object.entries({start: checkInDate, end: endDate, adults: adultCount, children: childCount, ages: childAges.join(","), quantity})) {
+      url.searchParams.set(key, String(value))
+    }
+    if (url.href !== window.location.href) window.history.replaceState(window.history.state, "", url)
+  }, [supplyBooking, activeItem.id, checkInDate, endDate, adultCount, childCount, childAges, quantity])
+  const invalidSelection = !checkInDate || !endDate || endDate < checkInDate || (type === "stay" && endDate === checkInDate)
+    ? "Vui lòng kiểm tra lại ngày nhận và ngày trả."
+    : !Number.isInteger(quantity) || quantity < 1 || quantity > 99 ? "Chọn từ 1 đến 99 xe." : undefined
+  const quoteKey = new URLSearchParams({ kind: type, id: activeItem.id || "", start: checkInDate, end: endDate, guests: String(totalGuests), quantity: String(quantity) }).toString()
   const [quote, setQuote] = React.useState<{ key: string; amount?: number; error?: string } | null>(null)
   const [quoteRevision, setQuoteRevision] = React.useState(0)
   React.useEffect(() => {
-    if (!supplyBooking || !activeItem.id || endDate < checkInDate) return
+    if (!supplyBooking || !activeItem.id || invalidSelection) return
     const controller = new AbortController()
     fetch(`/api/stayea/bookings/availability?${quoteKey}`, { signal: controller.signal, cache: "no-store" })
       .then(async response => {
@@ -387,14 +402,14 @@ export function ServiceDetailPage({
         if (!controller.signal.aborted) setQuote({ key: quoteKey, error: error.message })
       })
     return () => controller.abort()
-  }, [quoteKey, supplyBooking, quoteRevision, activeItem.id, endDate, checkInDate])
+  }, [quoteKey, supplyBooking, quoteRevision, activeItem.id, invalidSelection])
   const liveAmount = quote?.key === quoteKey ? quote.amount : undefined
-  const supplyError = quote?.key === quoteKey ? quote.error : undefined
+  const supplyError = supplyBooking ? invalidSelection || (quote?.key === quoteKey ? quote.error : undefined) : undefined
   const isCheckingSupply = supplyBooking && liveAmount === undefined && !supplyError
   const waitingForSupply = supplyBooking && liveAmount === undefined
   const subtotal = liveAmount ?? adjustedUnitPrice * unitsCount
   const childSurchargePerUnit =
-    type === "transport"
+    supplyBooking
       ? 0
       : childAges.reduce((sum, age) => sum + (age < 4 ? 0 : age <= 11 ? 250_000 : 550_000), 0)
   const childSurchargeTotal = childSurchargePerUnit * (type === "stay" ? numberOfNights : 1)
@@ -550,6 +565,7 @@ export function ServiceDetailPage({
         startDate: checkInDate,
         endDate,
         guestCount: totalGuests,
+        quantity,
         totalAmount: payableAmount,
         voucherCode: appliedPromo?.code || undefined,
         paymentMethod: paymentMethod,
@@ -762,7 +778,7 @@ export function ServiceDetailPage({
                 setGalleryModalOpen(true)
               }}
             >
-              {galleryImages[0] ? <Image src={galleryImages[0]} alt={activeItem.title} fill priority className="object-cover group-hover:scale-105 transition-transform duration-700 ease-out" sizes={galleryImages.length <= 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"} /> : <div className="absolute inset-0 bg-slate-100" />}
+              {galleryImages[0] ? <Image src={galleryImages[0]} alt={activeItem.title} fill priority className="object-cover group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none transition-transform duration-200 ease-out" sizes={galleryImages.length <= 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"} /> : <div className="absolute inset-0 bg-slate-100" />}
               <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
             </div>
 
@@ -782,7 +798,7 @@ export function ServiceDetailPage({
                       src={img}
                       alt={`${activeItem.title} ảnh ${idx + 2}`}
                       fill
-                      className="object-cover group-hover:scale-105 transition-transform duration-500 ease-out"
+                      className="object-cover group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none transition-transform duration-200 ease-out"
                       sizes="25vw"
                     />
                     <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
@@ -1037,7 +1053,7 @@ export function ServiceDetailPage({
           </div>
 
           {/* RIGHT COLUMN: Sticky Booking Calculation Sidebar (4 cols) */}
-          <div className="lg:col-span-5 xl:col-span-4 sticky top-20">
+          <div id="service-booking" className="lg:col-span-5 xl:col-span-4 lg:sticky lg:self-start top-20 scroll-mt-20">
             <div className="p-6 rounded-3xl bg-white border border-slate-200 shadow-xl space-y-5">
               {/* Price Header */}
               <div className="border-b border-slate-100 pb-4">
@@ -1062,7 +1078,10 @@ export function ServiceDetailPage({
                 </div>
               </div>
 
-              {waitingForSupply && <p role="status" className="text-sm">{quote?.key === quoteKey && quote.error ? quote.error : "Đang kiểm tra giá và lịch trống…"}</p>}
+              {isCheckingSupply && <p role="status" className="text-sm">Đang kiểm tra giá và lịch trống…</p>}
+              {type === "transport" && !byTrip && <label className="block text-sm font-semibold">Số xe cần thuê
+                <input type="number" min={1} max={99} value={vehicleQuantity || ""} onChange={e => setVehicleQuantity(Number(e.target.value))} className="mt-1 block w-full rounded-xl border border-slate-200 px-3 py-2" />
+              </label>}
               {/* Date & Guest Pickers */}
               <div className="space-y-3">
                 <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
@@ -1080,7 +1099,7 @@ export function ServiceDetailPage({
                       <label className="text-[10px] text-slate-400 block mb-0.5">{type === "transport" ? "Ngày nhận xe" : "Nhận phòng"}</label>
                       <input
                         type="date"
-                        min={new Date().toISOString().slice(0, 10)}
+                        min={calendarDay(new Date())}
                         value={checkInDate}
                         onChange={(e) => setCheckInDate(e.target.value)}
                         className="w-full text-xs font-semibold text-slate-800 bg-white border border-slate-200 rounded-lg px-2 py-1.5 focus:outline-hidden focus:ring-1 focus:ring-[#0c3b40]"
@@ -1123,8 +1142,8 @@ export function ServiceDetailPage({
                     <span className="w-5 text-center text-xs font-bold text-slate-900">{adultCount}</span>
                     <button
                       type="button"
-                      disabled={adultCount >= 10}
-                      onClick={() => setAdultCount((a) => Math.min(10, a + 1))}
+                      disabled={adultCount >= 16}
+                      onClick={() => setAdultCount((a) => Math.min(16, a + 1))}
                       className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center transition-colors text-sm"
                     >
                       +
@@ -1157,7 +1176,7 @@ export function ServiceDetailPage({
                         <span className="w-5 text-center text-xs font-bold text-slate-900">{childCount}</span>
                         <button
                           type="button"
-                          disabled={childCount >= 6}
+                          disabled={childCount >= 15}
                           onClick={() => handleChildCountChange(childCount + 1)}
                           className="w-7 h-7 rounded-lg border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center transition-colors text-sm"
                         >
@@ -1207,10 +1226,10 @@ export function ServiceDetailPage({
                 <div className="flex justify-between text-slate-600">
                   <span>
                     {supplyBooking
-                      ? `Giá theo lịch đã chọn (${unitsCount} ${type === "stay" ? "đêm" : byTrip ? "chuyến" : "ngày"})`
+                      ? `Giá theo lịch đã chọn (${quantity > 1 ? quantity + " xe × " : ""}${unitsCount} ${type === "stay" ? "đêm" : byTrip ? "chuyến" : "ngày"})`
                       : formatCurrency(adjustedUnitPrice) + " × " + unitsCount}
                   </span>
-                  <span className="font-semibold text-slate-800 tabular-nums">{formatCurrency(subtotal)}</span>
+                  <span className="font-semibold text-slate-800 tabular-nums">{waitingForSupply ? "—" : formatCurrency(subtotal)}</span>
                 </div>
 
                 {/* Itemized child surcharges */}
@@ -1231,11 +1250,16 @@ export function ServiceDetailPage({
                     </div>
                   </div>
                   <span className="font-extrabold text-lg sm:text-xl text-[#0c3b40] tabular-nums">
-                    {formatCurrency(totalAmount)}
+                    {waitingForSupply ? "—" : formatCurrency(totalAmount)}
                   </span>
                 </div>
               </div>
 
+              {type === "stay" && <p className="text-sm font-medium">{/nguyên căn|villa|apartment|căn hộ/i.test(String(activeItem.category || activeItem.type || "") + " " + activeItem.title) ? "1 căn" : "1 đơn vị lưu trú"} · {numberOfNights} đêm · {totalGuests} khách</p>}
+              {type === "stay" && <details className="text-xs text-slate-700">
+                <summary className="cursor-pointer font-semibold">Điều kiện hủy của chỗ nghỉ</summary>
+                <p className="mt-2 whitespace-pre-line">{currentRatePlan.cancellation}</p>
+              </details>}
               {/* Main Action Buttons */}
               <div className="space-y-2.5 pt-2">
                 {supplyError && (
@@ -1245,7 +1269,7 @@ export function ServiceDetailPage({
                   >
                     <p className="font-semibold">{supplyError}</p>
                     <p className="mt-0.5 text-[11px] text-amber-800">
-                      Vui lòng đổi ngày khác hoặc bấm Zalo / Hotline bên dưới để được hỗ trợ điều xe ngay.
+                      Bạn có thể điều chỉnh lựa chọn hoặc liên hệ để được hỗ trợ.
                     </p>
                   </div>
                 )}
@@ -1260,9 +1284,7 @@ export function ServiceDetailPage({
                     {isCheckingSupply
                       ? "Đang kiểm tra lịch trống..."
                       : supplyError
-                        ? type === "transport"
-                          ? "Chưa có xe trống ngày này"
-                          : "Hết chỗ ngày đã chọn"
+                        ? "Kiểm tra lại lựa chọn"
                         : type === "transport"
                           ? "Đặt xe"
                           : type === "stay"
@@ -1359,7 +1381,7 @@ export function ServiceDetailPage({
                     src={relItem.imageUrl}
                     alt={relItem.title}
                     fill
-                    className="object-cover group-hover:scale-105 transition-transform duration-500"
+                    className="object-cover group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none transition-transform duration-200"
                     sizes="(max-width: 640px) 100vw, 25vw"
                   />
                   <div className="absolute top-2.5 left-2.5 z-10 px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/60 text-white backdrop-blur-xs flex items-center gap-1">
@@ -1483,10 +1505,14 @@ export function ServiceDetailPage({
         </div>
       )}
 
+      {supplyBooking && !bookingModalOpen && !galleryModalOpen && <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t bg-white px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">
+        <div className="text-sm"><span className="block text-xs text-slate-500">Tạm tính</span><strong>{supplyError ? "Chưa có báo giá" : waitingForSupply ? "Chờ báo giá" : formatCurrency(totalAmount)}</strong></div>
+        <a href="#service-booking" onClick={event => { event.preventDefault(); document.getElementById("service-booking")?.scrollIntoView({behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth"}) }} className="rounded-xl bg-[#0c3b40] px-4 py-2 text-sm font-semibold text-white">Xem lịch và giá</a>
+      </div>}
       {/* 7. Booking Confirmation Modal */}
       {bookingModalOpen && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 duration-150">
             {bookingSuccess ? (
               <div className="p-8 text-center space-y-4">
                 <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
@@ -1523,7 +1549,7 @@ export function ServiceDetailPage({
                   <div className="flex justify-between">
                     <span className="text-slate-400">Số lượng khách:</span>
                     <span className="font-semibold text-slate-900">
-                      {adultCount} người lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
+                      {quantity > 1 ? quantity + " xe · " : ""}{adultCount} người lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1679,7 +1705,7 @@ export function ServiceDetailPage({
                         {type === "stay" ? currentRatePlan.name : activeItem.title}
                       </div>
                       <div className="text-slate-500 mt-0.5">
-                        {checkInDate} → {checkOutDate} · {adultCount} lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
+                        {quantity > 1 ? quantity + " xe · " : ""}{checkInDate} → {endDate} · {adultCount} lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
                       </div>
                     </div>
                     <div className="font-extrabold text-[#0c3b40] text-sm">

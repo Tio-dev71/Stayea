@@ -94,6 +94,8 @@ export class StayeaBookingService {
       })
     }
 
+    const quantity = dto.quantity ?? 1
+    if (quantity !== 1 && supplyKind !== "transport") throw new BadRequestException("Dịch vụ không hỗ trợ đặt nhiều đơn vị.")
     const guestCount = Math.max(1, Number(dto.guestCount ?? 1))
 
     // 2. Server-side price verification to prevent price tampering (never trust client dto.totalAmount)
@@ -121,7 +123,7 @@ export class StayeaBookingService {
         }
       }
       const supply = supplyKind && typeof supplyId === "string"
-        ? await checkSupply(tx, supplyId, supplyKind, dto.startDate, dto.endDate, guestCount)
+        ? await checkSupply(tx, supplyId, supplyKind, dto.startDate, dto.endDate, guestCount, quantity)
         : null
       if (supply) {
         if (dto.details?.expectedBaseAmount !== undefined && dto.details.expectedBaseAmount !== supply.amount) {
@@ -424,6 +426,7 @@ export class StayeaBookingService {
           destination: dto.destination,
           startDate: dto.startDate,
           endDate: dto.endDate,
+          quantity,
           guestCount: dto.guestCount ?? 1,
           status: finalAmount === 0 ? "confirmed" : "pending",
           paymentStatus: finalAmount === 0 ? "paid" : "unpaid",
@@ -524,7 +527,7 @@ export class StayeaBookingService {
 
         if (matchedPartner) {
           const targetPartnerId = matchedPartner.id
-          const commissionAmount = partnerCommission(matchedPartner, supplyKind === "transport" && /ngày|day/i.test(supply?.service?.unit ?? ""), Math.max(1, (endMs - startMs) / 86400000), finalAmount)
+          const commissionAmount = partnerCommission(matchedPartner, supplyKind === "transport" && /ngày|day/i.test(supply?.service?.unit ?? ""), Math.max(1, (endMs - startMs) / 86400000) * quantity, finalAmount)
           const partnerPayoutAmount = Math.max(0, finalAmount - commissionAmount)
 
           const rawPhone = dto.details?.contactInfo?.phone || ""
@@ -549,8 +552,8 @@ export class StayeaBookingService {
             serviceType: dto.bookingType,
             startDate: dto.startDate,
             endDate: dto.endDate,
-            quantity: supply ? 1 : dto.guestCount ?? 1,
-            unitPrice: verifiedTotal.toString(),
+            quantity: supply ? quantity : dto.guestCount ?? 1,
+            unitPrice: Math.round(verifiedTotal / quantity).toString(),
             totalAmount: finalAmount.toString(),
             commissionAmount: commissionAmount.toString(),
             partnerPayoutAmount: dto.paymentMethod === "checkin" ? "0" : partnerPayoutAmount.toString(),
@@ -1138,10 +1141,11 @@ export class StayeaBookingService {
   /**
    * Authoritative server-side route fare calculator
    */
-  async quoteSupply(id: string, kind: "stay" | "transport", start: string, end: string, guests: number) {
+  async quoteSupply(id: string, kind: "stay" | "transport", start: string, end: string, guests: number, quantity = 1) {
     if (!id || !["stay", "transport"].includes(kind) || !Number.isSafeInteger(guests) || guests < 1) throw new BadRequestException("Thông tin dịch vụ không hợp lệ.")
+    if (quantity !== 1 && kind !== "transport") throw new BadRequestException("Mỗi đơn lưu trú áp dụng cho một phòng hoặc căn.")
     return this.db.transaction(async tx => {
-      const { amount } = await checkSupply(tx, id, kind, start, end, guests)
+      const { amount } = await checkSupply(tx, id, kind, start, end, guests, quantity)
       return { amount }
     })
   }

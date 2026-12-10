@@ -4,6 +4,8 @@ import {
   IsEnum,
   IsNotEmpty,
   IsNumber,
+  IsInt,
+  Max,
   IsUUID,
   IsOptional,
   IsString,
@@ -54,6 +56,12 @@ export class CreateBookingDto {
   @IsNumber()
   @Min(1)
   guestCount?: number = 1
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(99)
+  quantity?: number
 
   @ApiProperty({ example: 8_500_000 })
   @Type(() => Number)

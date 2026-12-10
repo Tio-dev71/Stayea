@@ -5,6 +5,7 @@ import dynamic from "next/dynamic"
 import { StayeaHeader } from "./components/stayea-header"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import { StayeaHero } from "./components/stayea-hero"
+import { carrySearch } from "./booking-search"
 import type { ServiceType } from "./components/service-detail-page"
 import type { DealModalTab } from "@/features/admin-deals"
 import { AiConciergeWidget } from "@/features/ai-concierge"
@@ -267,15 +268,7 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
     try {
 
       if (pageState === "service-detail") {
-        const itemType = selectedServiceItem?.type || "stay"
-        const itemId = selectedServiceItem?.item?.id
-        const targetUrl = itemId
-          ? `/service-detail?type=${itemType}&id=${encodeURIComponent(itemId)}`
-          : "/service-detail"
-        const fullCurrentUrl = window.location.pathname + window.location.search
-        if (fullCurrentUrl !== targetUrl) {
-          window.history.pushState(null, "", targetUrl)
-        }
+        // Detail navigation owns its URL. Preserve direct links while the catalog item loads.
         return
       }
 
@@ -291,6 +284,7 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
         return
       }
 
+      if (currentPath === targetPath && (pageState === "stay" || pageState === "transport")) return
       // Only pushState if we are not already at targetPath or if query params need clearing
       if (currentPath !== targetPath || currentSearch) {
         window.history.pushState(null, "", targetPath)
@@ -909,7 +903,12 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
         const targetUrl = itemId
           ? `/service-detail?type=${itemType}&id=${encodeURIComponent(itemId)}`
           : "/service-detail"
-        window.history.pushState(null, "", targetUrl)
+        const path = carrySearch(targetUrl, window.location.search)
+        if (window.location.search && (currentPage === "stay" || currentPage === "transport")) {
+          window.location.assign(path)
+          return
+        }
+        window.history.pushState(null, "", path)
         window.scrollTo({ top: 0, behavior: "smooth" })
       }
       return
@@ -1770,6 +1769,7 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
         ) : currentPage === "service-detail" ? (
           /* Comprehensive Service Detail Screen */
           <ServiceDetailPage
+            key={selectedServiceItem?.item?.id || "loading"}
             type={selectedServiceItem?.type || "stay"}
             item={selectedServiceItem?.item}
             onBack={() => {
@@ -1780,7 +1780,8 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
                 : selectedServiceItem?.type === "transport"
                 ? "transport"
                 : "stay"
-              handleNavigate(backRoute)
+              if (window.location.search.includes("start=")) window.location.assign(carrySearch("/" + backRoute, window.location.search))
+              else handleNavigate(backRoute)
             }}
             onNavigate={handleNavigate}
           />

@@ -50,7 +50,7 @@ function collectPeriod(changes: Set<number> | undefined, start: string, end: str
   changes.add(Math.max(from + dayMs, Date.parse(end)))
 }
 
-// Each booking consumes one home, room or vehicle. A standalone partner order can reserve several.
+// Linked partner orders mirror their customer booking, so count that inventory only once.
 export async function occupiedUnits(
   db: DrizzleDb,
   id: string,
@@ -59,7 +59,7 @@ export async function occupiedUnits(
   changes?: Set<number>,
 ) {
   const bookings = await db
-    .select({ start: stayeaBookingsTable.startDate, end: stayeaBookingsTable.endDate })
+    .select({ start: stayeaBookingsTable.startDate, end: stayeaBookingsTable.endDate, quantity: stayeaBookingsTable.quantity })
     .from(stayeaBookingsTable)
     .where(
       and(
@@ -88,7 +88,7 @@ export async function occupiedUnits(
         sql`coalesce(${partnerOrdersTable.endDate}, ${partnerOrdersTable.startDate}) >= ${first}`,
       ),
     )
-  const periods = [...bookings.map((b) => ({ start: b.start, end: b.end, quantity: 1 })), ...orders]
+  const periods = [...bookings, ...orders]
   for (const p of periods) collectPeriod(changes, p.start, p.end || p.start)
   return (date: string) =>
     periods.reduce((sum, p) => {
@@ -193,6 +193,7 @@ export async function checkSupply(
   guests: number,
   quantity = 1,
 ) {
+  if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 99) throw new BadRequestException("Số lượng phải từ 1 đến 99.")
   const begin = calendarTime(start)
   const finish = calendarTime(end)
   if (start < businessDate() || finish < begin || (kind === 'stay' && finish === begin)) {
@@ -231,6 +232,7 @@ export async function checkSupply(
   if (maxGuests > 0 && guests > maxGuests * quantity)
     throw new BadRequestException('Số khách vượt sức chứa.')
   const daily = kind === 'stay' || /ngày|day/i.test((service?.unit ?? '').normalize('NFC'))
+  if (!daily && quantity !== 1) throw new BadRequestException("Mỗi lần đặt dịch vụ theo chuyến áp dụng cho một chuyến.")
   if (!daily && end !== start)
     throw new BadRequestException('Dịch vụ theo chuyến cần ngày đón và trả trùng nhau.')
   const periods = Math.max(1, (finish - begin) / dayMs)

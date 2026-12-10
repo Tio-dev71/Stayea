@@ -27,6 +27,10 @@ export class StayeaFleetController {
   async list(@Request() req: FleetRequest, @Param('id') id: string) {
     return this.fleet.list(await this.owner(req), id)
   }
+  @Get('services/:id/handovers')
+  async handovers(@Request() req: FleetRequest, @Param('id') id: string) {
+    return this.fleet.openOrderHandovers(await this.owner(req), id)
+  }
   @Put('services/:id')
   async save(
     @Request() req: FleetRequest,

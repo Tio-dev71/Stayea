@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { IsBoolean, IsNotEmpty, IsString, Matches } from 'class-validator'
+import { IsBoolean, IsNotEmpty, IsOptional, IsString, Matches } from 'class-validator'
 
 export class SaveFleetVehicleDto {
   @ApiProperty({ example: '68A12345' })
@@ -44,6 +44,10 @@ export class FleetHandoverDto {
 }
 
 export class FleetReturnDto {
+  @IsOptional()
+  @IsString()
+  vehicleId?: string
+
   @ApiProperty({ example: 'Xe nguyên vẹn, đầy bình xăng' })
   @IsString()
   @IsNotEmpty()

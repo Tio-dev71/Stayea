@@ -11,7 +11,7 @@ import type { INestApplication } from '@nestjs/common'
 // Type definitions
 // ============================================================
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 interface AuthResponse {
   accessToken: string
   refreshToken: string
@@ -54,14 +54,14 @@ describe('auth E2E Tests', () => {
     return body
   }
 
-  beforeAll(async () => {
+  beforeEach(async () => {
     app = await createTestApp()
     prefix = globalThis.e2ePrefix ?? `e2e-${Date.now()}`
     userRepo = app.get<IdentityRepository>(IDENTITY_REPOSITORY)
   })
 
-  afterAll(async () => {
-    await Promise.allSettled(createdUserIds.map((id) => userRepo.hardDelete(id)))
+  afterEach(async () => {
+    await Promise.allSettled(createdUserIds.splice(0).map((id) => userRepo.hardDelete(id)))
     await app.close()
   })
 

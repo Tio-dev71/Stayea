@@ -49,7 +49,7 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
   React.useEffect(() => {
     let isMounted = true
     setIsLoading(true)
-    stayeaApi.getAccommodations().then((res: any) => {
+    stayeaApi.getAccommodations({ search: new URLSearchParams(window.location.search).get("destination") || undefined }).then((res: any) => {
       if (!isMounted) return
       if (!res) {
         setIsLoading(false)
@@ -58,6 +58,7 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
       const rawList = Array.isArray(res) ? res : res.items || []
       if (rawList.length === 0) {
         setAccommodations([])
+        setIsLoading(false)
         return
       }
       const mapped: StayAccommodationItem[] = rawList.map((db: any) => {

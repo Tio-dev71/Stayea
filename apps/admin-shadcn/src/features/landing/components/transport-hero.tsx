@@ -1,5 +1,6 @@
 "use client"
 
+import { bookingSearch } from "../booking-search"
 import * as React from "react"
 import Image from "next/image"
 import {
@@ -72,11 +73,9 @@ export function TransportHero({ onSearch, onQuickQuoteBook, onOpenLookup }: Tran
   const [dropoffZone, setDropoffZone] = React.useState("duong_dong")
   const [vehicleType, setVehicleType] = React.useState<"sedan_4" | "suv_7" | "limousine_16" | "motorbike">("sedan_4")
   const [tripType, setTripType] = React.useState<"one_way" | "round_trip">("one_way")
-  const [pickupDate, setPickupDate] = React.useState(() => {
-    const d = new Date()
-    d.setDate(d.getDate() + 1)
-    return d.toISOString().slice(0, 10)
-  })
+  const [pickupDate, setPickupDate] = React.useState(() =>
+    bookingSearch(typeof window === "undefined" ? "" : window.location.search).start
+  )
   const [pickupTime, setPickupTime] = React.useState("14:00")
   const [quoteData, setQuoteData] = React.useState<any | null>(null)
   const [isQuoting, setIsQuoting] = React.useState(false)

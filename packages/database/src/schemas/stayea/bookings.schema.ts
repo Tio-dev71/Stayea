@@ -28,6 +28,7 @@ export const stayeaBookingsTable = pgTable(
     destination: text("destination").notNull(),
     startDate: text("start_date").notNull(),
     endDate: text("end_date").notNull(),
+    quantity: integer("quantity").notNull().default(1),
     guestCount: integer("guest_count").notNull().default(1),
     status: text("status", {
       enum: ["pending", "confirmed", "completed", "cancelled", "refunded"],

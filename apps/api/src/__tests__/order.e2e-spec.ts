@@ -188,7 +188,7 @@ describe('order E2E Tests', () => {
       moduleOverrides: [{ original: CacheModule, replacement: InMemoryCacheModule }],
     })
     const prefix = globalThis.e2ePrefix ?? `e2e-${Date.now()}`
-    token = await registerAndLogin(app, `${prefix}-order@test.com`, 'Password123', 'orderuser')
+    token = await registerAndLogin(app, `${prefix}-order@test.com`, 'Password123', 'orderuser', 'ADMIN')
   })
 
   afterAll(async () => {

@@ -1,3 +1,8 @@
+import {
+  USER_ROLE_REPOSITORY,
+  type UserRoleRepository,
+} from '@/modules/auth/application/ports/user-role.repository.port'
+
 /**
  * E2E authentication helpers
  *
@@ -18,8 +23,14 @@ export async function registerAndLogin(
   email: string,
   password: string,
   name = 'Test User',
+  role?: 'ADMIN',
 ): Promise<string> {
-  await createRequest(app).post('/api/auth/register').send({ email, password, name })
+  const registration = await createRequest(app)
+    .post('/api/auth/register')
+    .send({ email, password, name })
+    .expect(201)
+  if (role)
+    await app.get<UserRoleRepository>(USER_ROLE_REPOSITORY).setRole(registration.body.user.id, role)
 
   const loginRes = await createRequest(app)
     .post('/api/auth/login')

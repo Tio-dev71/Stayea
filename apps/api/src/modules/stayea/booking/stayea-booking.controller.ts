@@ -31,8 +31,8 @@ export class StayeaBookingController {
 
   @Public()
   @Get("availability")
-  quoteSupply(@Query("id") id: string, @Query("kind") kind: "stay" | "transport", @Query("start") start: string, @Query("end") end: string, @Query("guests") guests: string) {
-    return this.bookingService.quoteSupply(id, kind, start, end, Number(guests))
+  quoteSupply(@Query("id") id: string, @Query("kind") kind: "stay" | "transport", @Query("start") start: string, @Query("end") end: string, @Query("guests") guests: string, @Query("quantity") quantity?: string) {
+    return this.bookingService.quoteSupply(id, kind, start, end, Number(guests), quantity === undefined ? 1 : Number(quantity))
   }
 
   @Public()

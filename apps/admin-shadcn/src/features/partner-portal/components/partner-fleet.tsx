@@ -86,6 +86,7 @@ function FleetRegister({
   onFleetChange?: () => void
 }) {
   const [vehicles, setVehicles] = useState<FleetVehicle[]>([])
+  const [handovers, setHandovers] = useState<{orderId: string; vehicleId: string; returnedAt: string | null}[]>([])
   const [busy, setBusy] = useState(false)
   const [revision, setRevision] = useState(0)
   const [message, setMessage] = useState('')
@@ -94,11 +95,12 @@ function FleetRegister({
   const today = todayYmd()
   useEffect(() => {
     let active = true
-    stayeaApi
-      .fleetRequest<FleetVehicle[]>(path, "GET", undefined, partnerId)
-      .then((v) => {
-        if (active) setVehicles(v)
-      })
+    Promise.all([
+      stayeaApi.fleetRequest<FleetVehicle[]>(path, "GET", undefined, partnerId),
+      stayeaApi.fleetRequest<typeof handovers>(path + "/handovers", "GET", undefined, partnerId),
+    ]).then(([fleet, records]) => {
+      if (active) { setVehicles(fleet); setHandovers(records) }
+    })
       .catch((error) => {
         if (active) setMessage(error.message)
       })
@@ -177,11 +179,12 @@ function FleetRegister({
     if (busy) return
     const form = event.currentTarget
     const data = new FormData(form)
-    const payload = {
-      ...Object.fromEntries(data),
-      maintenance: data.has('maintenance'),
-      cashCollected: data.has('cashCollected'),
-      driverChecked: data.has('driverChecked'),
+    const payload = target.endsWith('/return') ? {
+      vehicleId: data.get('vehicleId'), note: data.get('note'),
+      maintenance: data.has('maintenance'), cashCollected: data.has('cashCollected'),
+    } : {
+      vehicleId: data.get('vehicleId'), pickupLocation: data.get('pickupLocation'),
+      contractReference: data.get('contractReference'), driverChecked: data.has('driverChecked'),
     }
     setBusy(true)
     try {
@@ -201,10 +204,24 @@ function FleetRegister({
   const verifiedValidCount = vehicles.filter(
     (v) => v.verifiedAt && v.status !== 'maintenance' && v.insuranceUntil >= today,
   ).length
+  const open = handovers.filter(h => !h.returnedAt)
+  const dueDate = (orderId: string) => {
+    const order = orders.find(o => o.id === orderId)
+    return order?.endDate || order?.startDate
+  }
+  const dueToday = open.filter(h => dueDate(h.orderId) === today).length
+  const overdue = open.filter(h => (dueDate(h.orderId) || today) < today).length
   const pendingCount = vehicles.filter((v) => !v.verifiedAt).length
 
   return (
     <>
+      <div className="grid grid-cols-3 gap-2" aria-label="Lịch bàn giao hôm nay">
+        {[
+          ["Cần giao hôm nay", orders.filter(o => o.startDate === today && ['partner_accepted', 'in_progress'].includes(o.status)).reduce((n,o) => n + Math.max(0, o.quantity - handovers.filter(h => h.orderId === o.id).length), 0)],
+          ["Dự kiến trả hôm nay", dueToday],
+          ["Quá hạn trả", overdue],
+        ].map(([label, count]) => <div key={label} className="rounded-xl bg-slate-50 p-3"><strong className="block text-xl">{count}</strong>{label}</div>)}
+      </div>
       <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
         <span className="rounded-full bg-slate-100 px-2.5 py-1 font-semibold text-slate-700">
           Tổng {vehicles.length} xe
@@ -327,10 +344,16 @@ function FleetRegister({
       {orders
         .filter((o) => ['partner_accepted', 'in_progress'].includes(o.status))
         .map((o) => {
-          const returning = o.status === 'in_progress'
-          return (
+          const records = handovers.filter(h => h.orderId === o.id)
+          const rented = records.filter(h => !h.returnedAt)
+          const canDeliver = records.length < o.quantity && o.startDate <= today &&
+            ((o.endDate || o.startDate) > today || o.startDate === today)
+          const actions = [...(canDeliver ? ['handover'] : []), ...(rented.length ? ['return'] : [])]
+          return actions.map(actionType => {
+            const returning = actionType === 'return'
+            return (
             <form
-              key={o.id + o.status}
+              key={o.id + actionType}
               className="grid gap-3 border-t pt-4 md:grid-cols-2"
               onSubmit={(e) =>
                 submitOrderAction(
@@ -344,6 +367,12 @@ function FleetRegister({
               </h3>
               {returning ? (
                 <>
+                  <label>
+                    Biển số trả
+                    <select className={field} name="vehicleId" required>
+                      {rented.map(h => <option key={h.vehicleId} value={h.vehicleId}>{vehicles.find(v => v.id === h.vehicleId)?.plate || h.vehicleId}</option>)}
+                    </select>
+                  </label>
                   <label>
                     Tình trạng khi trả xe
                     <input className={field} name="note" required />
@@ -367,7 +396,7 @@ function FleetRegister({
                           (v) =>
                             v.status === 'available' &&
                             Boolean(v.verifiedAt) &&
-                            v.insuranceUntil >= today,
+                            v.insuranceUntil >= (o.endDate || today) && !records.some(h => h.vehicleId === v.id),
                         )
                         .map((v) => (
                           <option key={v.id} value={v.id}>
@@ -399,6 +428,7 @@ function FleetRegister({
               </button>
             </form>
           )
+          })
         })}
       {message && (
         <p role="status" className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800">

@@ -20,7 +20,7 @@ import {
   stayeaClubPointsTransactionsTable,
   stayeaExperiencesTable,
 } from '@workspace/database'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createDrizzleInstance } from '@/app/database/db.provider.js'
@@ -112,10 +112,10 @@ describe('stayea daily inventory against PostgreSQL', () => {
     await db
       .delete(stayeaPaymentTransactionsTable)
       .where(eq(stayeaPaymentTransactionsTable.userId, id))
-    const vehicles = await fleet.list(owner, car)
+    const vehicles = await db.select().from(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, [car, id + '-rental-group']))
     for (const v of vehicles)
       await db.delete(rentalHandoversTable).where(eq(rentalHandoversTable.vehicleId, v.id))
-    await db.delete(fleetVehiclesTable).where(eq(fleetVehiclesTable.serviceId, car))
+    await db.delete(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, [car, id + '-rental-group']))
     await db.delete(partnerOrdersTable).where(eq(partnerOrdersTable.partnerId, owner))
     await db.delete(stayeaBookingsTable).where(eq(stayeaBookingsTable.userId, id))
     await db.delete(partnerInventoryTable).where(eq(partnerInventoryTable.partnerId, owner))
@@ -475,6 +475,49 @@ describe('stayea daily inventory against PostgreSQL', () => {
     await expect(booking.quoteSupply(car, 'transport', date(3), date(4), 1)).rejects.toThrow()
     await fleet.save(owner, car, input)
     expect((await booking.quoteSupply(car, 'transport', date(3), date(4), 1)).amount).toBe(200_000)
+  })
+
+  it('holds three dated vehicles once and settles only after the third vehicle returns', async () => {
+    const serviceId = id + '-rental-group'
+    const today = businessDate()
+    await db.insert(partnerServicesTable).values({
+      id: serviceId, partnerId: owner, title: 'Thuê xe nhóm', serviceType: 'transport',
+      location: 'Phú Quốc', price: '200000', unit: 'ngày', attributes: { totalUnits: 3 },
+    })
+    const vehicles = []
+    for (let i = 0; i < 3; i++) {
+      const registration = 'QA-group-' + i
+      const vehicle = (await fleet.save(owner, serviceId, { plate: 'GX' + id.slice(0, 8) + i,
+        registrationReference: registration, insuranceUntil: date(20), maintenance: false }))!
+      await fleet.verify(owner, vehicle.id, id, registration, date(20))
+      vehicles.push(vehicle.id)
+    }
+    const payload = { bookingType: 'transport' as const, title: 'Xe nhóm', destination: 'Phú Quốc',
+      startDate: today, endDate: date(1), quantity: 3, totalAmount: 600000, paymentMethod: 'checkin',
+      details: { serviceId, expectedBaseAmount: 600000 } }
+    const attempts = await Promise.allSettled([booking.createBooking(id, payload), booking.createBooking(id, payload)])
+    expect(attempts.filter(x => x.status === 'fulfilled')).toHaveLength(1)
+    const [order] = await db.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.serviceId, serviceId))
+    expect(order?.quantity).toBe(3)
+    await partner.partnerRespondOrder(owner, order!.id, {action: 'accept'})
+    for (const vehicleId of vehicles) {
+      await fleet.handover(owner, id, order!.id, {vehicleId, contractReference: 'HD', pickupLocation: 'Bến tàu', driverChecked: true})
+    }
+    const ret = (vehicleId: string, maintenance: boolean, cashCollected: boolean) =>
+      fleet.receive(owner, order!.id, {vehicleId, maintenance, cashCollected, note: 'Kiểm tra khi trả'})
+    await ret(vehicles[0]!, true, false)
+    await ret(vehicles[0]!, true, false)
+    await ret(vehicles[1]!, false, false)
+    await expect(ret(vehicles[2]!, false, false)).rejects.toThrow()
+    expect((await fleet.openOrderHandovers(owner, serviceId)).filter(h => !h.returnedAt)).toHaveLength(1)
+    // The third customer keeps the vehicle overnight past its scheduled return.
+    await db.update(partnerOrdersTable).set({ startDate: date(-2), endDate: date(-1) }).where(eq(partnerOrdersTable.id, order!.id))
+    await expect(booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 2)).rejects.toThrow()
+    expect((await booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1)).amount).toBe(200000)
+    await ret(vehicles[2]!, false, true)
+    expect((await db.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.id, order!.id)))[0]?.status).toBe('completed')
+    await expect(booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 3)).rejects.toThrow()
+    expect((await booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 2)).amount).toBe(400000)
   })
 
   it('accepts one on-time bank receipt on concurrent delivery and queues the second bank transfer', async () => {

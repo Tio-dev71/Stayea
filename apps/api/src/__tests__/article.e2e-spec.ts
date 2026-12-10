@@ -39,7 +39,7 @@ describe('response format', () => {
       app,
       `${prefix}-article-fmt@test.com`,
       'Password123',
-      'articlefmt',
+      'articlefmt', 'ADMIN',
     )
 
     // Create a test article to be reused by subsequent test cases
@@ -357,7 +357,7 @@ describe('article E2E Tests', () => {
       app,
       `${prefix}-article-e2e@test.com`,
       'Password123',
-      'articlee2e',
+      'articlee2e', 'ADMIN',
     )
   })
 

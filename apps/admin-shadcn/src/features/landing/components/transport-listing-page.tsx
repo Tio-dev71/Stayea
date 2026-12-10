@@ -1,5 +1,6 @@
 "use client"
 
+import { bookingSearch } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
 import Image from "next/image"
@@ -94,7 +95,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
 
   React.useEffect(() => {
     if (initialTab) {
-      setActiveTab(initialTab)
+      setActiveTab(new URLSearchParams(window.location.search).get("category") || initialTab)
     }
   }, [initialTab])
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("grid")
@@ -146,7 +147,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   ) => {
     const pickupZone = route.pickupZone?.id || "pqc_airport"
     const dropoffZone = route.dropoffZone?.id || "duong_dong"
-    const pickupDate = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+    const pickupDate = bookingSearch(window.location.search).start
     const liveQuote = await stayeaApi.quoteTransport({
       pickupZone,
       dropoffZone,
@@ -190,7 +191,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
         ? selectedQuoteBooking.dropoffLabel
         : selectedTransport!.location || "Phú Quốc"
       const pickupDate =
-        selectedQuoteBooking?.pickupDate || new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+        selectedQuoteBooking?.pickupDate || bookingSearch(window.location.search).start
       const totalAmount = selectedQuoteBooking
         ? selectedQuoteBooking.finalAmount
         : selectedTransport!.price

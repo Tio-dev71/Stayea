@@ -1,6 +1,6 @@
 import { partnerCommission } from "../booking/partner-commission.js"
 import { restoreRedemption } from "../booking/restore-redemption.js"
-import { businessDate, checkSupply, fleetCapacity, physicalCapacity, calendarTime, occupiedUnits, lockSupply } from "../booking/service-availability.js"
+import { businessDate, checkSupply, isDailyUnit, fleetCapacity, physicalCapacity, calendarTime, occupiedUnits, lockSupply } from "../booking/service-availability.js"
 import { randomUUID } from "node:crypto"
 import {
   BadRequestException,
@@ -690,7 +690,7 @@ export class StayeaPartnerService implements OnModuleInit {
         originalPrice: dto.originalPrice ? dto.originalPrice.toString() : null,
         unit: dto.unit || (dto.serviceType === "transport" ? "ngày" : "đêm"),
         images: dto.images || [],
-        attributes: { ...dto.attributes, ...(dto.serviceType === "transport" && /ngày|day/i.test((dto.unit || "ngày").normalize("NFC")) ? { requiresVerifiedFleet: true } : {}) },
+        attributes: { ...dto.attributes, ...(dto.serviceType === "transport" && isDailyUnit(dto.unit || "ngày") ? { requiresVerifiedFleet: true } : {}) },
         status: serviceStatus,
       })
       .returning()
@@ -1021,7 +1021,7 @@ export class StayeaPartnerService implements OnModuleInit {
       if (!service || service.serviceType !== dto.serviceType) throw new NotFoundException("Dịch vụ không tồn tại hoặc sai loại.")
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new BadRequestException("Số lượng không hợp lệ.")
       if (service.serviceType === "stay" || service.serviceType === "transport") {
-        dailyRental = service.serviceType === "transport" && /ngày|day/i.test(service.unit)
+        dailyRental = service.serviceType === "transport" && isDailyUnit(service.unit)
         const supply = await checkSupply(tx, service.id, service.serviceType, dto.startDate, dto.endDate || dto.startDate, 1, quantity)
         verifiedTotalAmount = supply.amount
         verifiedUnitPrice = Number(service.price)
@@ -1486,7 +1486,7 @@ export class StayeaPartnerService implements OnModuleInit {
       if (!current) throw new NotFoundException("Đơn hàng không tồn tại")
       if (current.status === "completed") return current
       const [service] = await tx.select().from(partnerServicesTable).where(eq(partnerServicesTable.id, current.serviceId)).limit(1)
-      if (service?.serviceType === "transport" && /ngày|day/i.test(service.unit)) {
+      if (service?.serviceType === "transport" && isDailyUnit(service.unit)) {
         throw new BadRequestException("Ghi nhận trả xe trong sổ bàn giao trước khi tất toán.")
       }
       if (current.bookingId) {

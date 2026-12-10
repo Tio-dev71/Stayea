@@ -482,7 +482,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     const today = businessDate()
     await db.insert(partnerServicesTable).values({
       id: serviceId, partnerId: owner, title: 'Thuê xe nhóm', serviceType: 'transport',
-      location: 'Phú Quốc', price: '200000', unit: 'ngày', attributes: { totalUnits: 3 },
+      location: 'Phú Quốc', price: '200000', unit: 'ngày'.normalize('NFD'), attributes: { totalUnits: 3 },
     })
     const vehicles = []
     for (let i = 0; i < 3; i++) {
@@ -499,6 +499,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     expect(attempts.filter(x => x.status === 'fulfilled')).toHaveLength(1)
     const [order] = await db.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.serviceId, serviceId))
     expect(order?.quantity).toBe(3)
+    expect(Number(order?.commissionAmount)).toBe(3 * 50_000)
     await partner.partnerRespondOrder(owner, order!.id, {action: 'accept'})
     for (const vehicleId of vehicles) {
       await fleet.handover(owner, id, order!.id, {vehicleId, contractReference: 'HD', pickupLocation: 'Bến tàu', driverChecked: true})

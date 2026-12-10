@@ -38,6 +38,10 @@ export function calendarTime(value: string) {
   return time
 }
 
+export function isDailyUnit(unit: string | null | undefined) {
+  return /ngày|day/i.test((unit ?? '').normalize('NFC'))
+}
+
 export function lockSupply(db: DrizzleDb, id: string) {
   return db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${id}, 0))`)
 }
@@ -231,7 +235,7 @@ export async function checkSupply(
   const maxGuests = Number(service?.attributes.maxGuests ?? stay?.maxGuests)
   if (maxGuests > 0 && guests > maxGuests * quantity)
     throw new BadRequestException('Số khách vượt sức chứa.')
-  const daily = kind === 'stay' || /ngày|day/i.test((service?.unit ?? '').normalize('NFC'))
+  const daily = kind === 'stay' || isDailyUnit(service?.unit)
   if (!daily && quantity !== 1) throw new BadRequestException("Mỗi lần đặt dịch vụ theo chuyến áp dụng cho một chuyến.")
   if (!daily && end !== start)
     throw new BadRequestException('Dịch vụ theo chuyến cần ngày đón và trả trùng nhau.')

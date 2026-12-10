@@ -26,7 +26,7 @@ import {
   partnerProfilesTable,
   partnerServicesTable,
 } from "@workspace/database"
-import { checkSupply, calendarTime, lockSupply } from "./service-availability.js"
+import { checkSupply, isDailyUnit, calendarTime, lockSupply } from "./service-availability.js"
 import { bookingTransfer } from "../payment/booking-transfer.js"
 import dayjs from "dayjs"
 import { getTableColumns, and, asc, desc, eq, gte, ilike, inArray, ne, or, sql } from "drizzle-orm"
@@ -527,7 +527,7 @@ export class StayeaBookingService {
 
         if (matchedPartner) {
           const targetPartnerId = matchedPartner.id
-          const commissionAmount = partnerCommission(matchedPartner, supplyKind === "transport" && /ngày|day/i.test(supply?.service?.unit ?? ""), Math.max(1, (endMs - startMs) / 86400000) * quantity, finalAmount)
+          const commissionAmount = partnerCommission(matchedPartner, supplyKind === "transport" && isDailyUnit(supply?.service?.unit), Math.max(1, (endMs - startMs) / 86400000) * quantity, finalAmount)
           const partnerPayoutAmount = Math.max(0, finalAmount - commissionAmount)
 
           const rawPhone = dto.details?.contactInfo?.phone || ""

@@ -2,7 +2,7 @@ import { IDENTITY_REPOSITORY } from '@/modules/identity/application/ports/user.r
 
 import { createTestApp } from './helpers/create-app.js'
 import { registerAndLogin } from './helpers/create-authenticated-request.js'
-import { createRequest } from './helpers/create-request.js'
+import request from 'supertest'
 
 import type { IdentityRepository } from '@/modules/identity/application/ports/user.repository.port'
 import type { INestApplication } from '@nestjs/common'
@@ -11,7 +11,7 @@ import type { INestApplication } from '@nestjs/common'
 // Type definitions
 // ============================================================
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 interface AuthResponse {
   accessToken: string
   refreshToken: string
@@ -54,14 +54,19 @@ describe('auth E2E Tests', () => {
     return body
   }
 
-  beforeEach(async () => {
+  // Each scenario represents a separate client. Keep production rate limits active.
+  let clientNumber = 0
+  const createRequest = (app: INestApplication) => request.agent(app.getHttpServer()).set('X-Forwarded-For', '192.0.2.' + clientNumber)
+  beforeEach(() => { clientNumber++ })
+  beforeAll(async () => {
     app = await createTestApp()
+    app.getHttpAdapter().getInstance().set('trust proxy', 'loopback')
     prefix = globalThis.e2ePrefix ?? `e2e-${Date.now()}`
     userRepo = app.get<IdentityRepository>(IDENTITY_REPOSITORY)
   })
 
-  afterEach(async () => {
-    await Promise.allSettled(createdUserIds.splice(0).map((id) => userRepo.hardDelete(id)))
+  afterAll(async () => {
+    await Promise.allSettled(createdUserIds.map((id) => userRepo.hardDelete(id)))
     await app.close()
   })
 

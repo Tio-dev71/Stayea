@@ -21,7 +21,7 @@ const periods = {
   },
 } as const
 type Period = keyof typeof periods
-const field = 'mt-2 block min-h-12 w-full rounded-lg border border-slate-300 bg-white px-3 text-base text-slate-900 disabled:bg-slate-100'
+const field = 'mt-2 block min-h-12 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0c3b40] disabled:bg-slate-100'
 const link = 'font-semibold text-teal-800 underline decoration-teal-700/50 underline-offset-4'
 const portal = 'https://dichvucong.gov.vn/p/home/dvc-danh-sach-dich-vu-cong.html'
 const phuQuocSource = 'https://phuquoc.angiang.gov.vn/uy-ban-nhan-dan-dac-khu-phu-quoc-cong-khai-dau-moi-tiep-nhan-yeu-cau-cung-cap-thong-tin-tren-dia-ban-dac-khu-phu-quoc'
@@ -39,9 +39,9 @@ export function ReviewGuide() {
   const selected = period ? periods[period] : undefined
 
   return (
-    <div className="mt-8 space-y-6">
-      <section className="rounded-2xl border border-[#d6e3df] bg-white p-5 sm:p-7 print:border-0 print:p-0" aria-labelledby="area-title">
-        <h2 id="area-title" className="flex items-center gap-2 text-xl font-semibold"><MapPin size={21} aria-hidden="true" /> Nơi tiếp nhận</h2>
+    <div className="grid gap-5 lg:grid-cols-[1.15fr_1fr] print:block print:space-y-5">
+      <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7 print:border-0 print:p-0 print:shadow-none" aria-labelledby="area-title">
+        <h2 id="area-title" className="flex items-center gap-3 text-xl font-bold tracking-tight text-[#0c3b40]"><MapPin size={36} aria-hidden="true" className="shrink-0 rounded-xl bg-[#fff5de] p-2 text-[#865c18]" /> Nơi tiếp nhận</h2>
         <div className="mt-4 grid gap-4 sm:grid-cols-2 print:hidden">
           <label>Tỉnh, thành phố
             <select className={field} value={provinceId} onChange={e => { setProvinceId(e.target.value); setWardId('') }}>
@@ -70,8 +70,8 @@ export function ReviewGuide() {
         </div>
         <p className="mt-4 text-sm leading-6">Để tìm kênh nộp trực tuyến, chọn địa phương rồi tìm “hộ nghèo” trên <a className={link} href={portal}>Cổng Dịch vụ công Quốc gia</a>. Nếu chưa thấy dịch vụ, hãy liên hệ điểm tiếp nhận tại địa phương.</p>
       </section>
-      <section aria-labelledby="form-title" className="rounded-2xl border border-[#d6e3df] bg-white p-5 sm:p-7 print:border-0 print:p-0">
-        <h2 id="form-title" className="flex items-center gap-2 text-xl font-semibold"><FileText size={21} aria-hidden="true" /> Chuẩn bị giấy đề nghị</h2>
+      <section aria-labelledby="form-title" className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7 print:border-0 print:p-0 print:shadow-none">
+        <h2 id="form-title" className="flex items-center gap-3 text-xl font-bold tracking-tight text-[#0c3b40]"><FileText size={36} aria-hidden="true" className="shrink-0 rounded-xl bg-[#fff5de] p-2 text-[#865c18]" /> Chuẩn bị giấy đề nghị</h2>
         <label className="mt-4 block max-w-lg print:hidden">Kỳ rà soát ghi trong thông báo của địa phương
           <select className={field} value={period} onChange={e => setPeriod(e.target.value as Period | '')}>
             <option value="">Chọn kỳ rà soát</option>
@@ -84,9 +84,9 @@ export function ReviewGuide() {
         </div>
         <p className="mt-4 text-sm leading-6">Nếu gia đình đã nằm trong danh sách rà soát định kỳ của xã, hãy kiểm tra với cán bộ phụ trách trước khi chuẩn bị thêm đơn. Khi đã nộp, dùng mã trên giấy tiếp nhận để <a className={link} href="https://dichvucong.gov.vn/p/home/dvc-tra-cuu-ho-so.html">tra cứu hồ sơ</a> hoặc hỏi tại nơi đã nộp.</p>
       </section>
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5 lg:col-span-2">
         <p className="max-w-xl text-sm leading-6">Stayea cung cấp hướng dẫn. Chủ tịch UBND cấp xã quyết định công nhận sau khi rà soát. <a className={link} href="https://chinhphu.vn/?docid=218283&amp;orggroupid=4&amp;pageid=27160">Xem Thông tư 25/2026/TT-BNNMT</a>.</p>
-        <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-2 rounded-lg bg-[#123f40] px-5 py-3 font-semibold text-white hover:bg-teal-900 print:hidden"><Printer size={17} aria-hidden="true" /> In hướng dẫn</button>
+        <button type="button" onClick={() => window.print()} className="inline-flex items-center gap-2 rounded-full bg-[#0c3b40] px-5 py-3 font-semibold text-white hover:bg-teal-900 print:hidden"><Printer size={17} aria-hidden="true" /> In hướng dẫn</button>
       </div>
     </div>
   )

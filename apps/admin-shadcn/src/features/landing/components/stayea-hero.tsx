@@ -3,7 +3,7 @@
 import Image from "next/image"
 import { SearchWidget } from "./search-widget"
 import { TRUST_BADGES } from "@/features/landing/data/stayea-mock-data"
-import { ShieldCheck, Tag, Star, Headphones } from "lucide-react"
+import { ShieldCheck, Tag, Star, Headphones, HandHeart, ArrowRight } from "lucide-react"
 
 function getBadgeIcon(iconName: string) {
   switch (iconName) {
@@ -95,6 +95,14 @@ export function StayeaHero({ onNavigate }: StayeaHeroProps = {}) {
           <div className="w-full max-w-[880px] pt-2 sm:pt-3 relative z-30">
             <SearchWidget onNavigate={onNavigate} />
           </div>
+          <a
+            href="/ho-tro/ho-ngheo"
+            className="inline-flex min-h-11 items-center justify-center gap-2.5 rounded-full border border-white/45 bg-[#082e33]/95 px-4 text-sm font-semibold text-white shadow-sm transition-colors hover:border-[#e8c783] hover:bg-[#0c3b40] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white"
+          >
+            <HandHeart aria-hidden="true" className="size-4 text-[#e8c783]" />
+            Hướng dẫn thủ tục hộ nghèo
+            <ArrowRight aria-hidden="true" className="size-4" />
+          </a>
         </div>
 
         {/* ========================================================= */}

@@ -15,6 +15,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: '/deals', changeFrequency: 'daily', priority: 0.85 },
     { path: '/stayea-club', changeFrequency: 'weekly', priority: 0.7 },
     { path: '/about', changeFrequency: 'monthly', priority: 0.6 },
+    { path: '/ho-tro/ho-ngheo', changeFrequency: 'monthly', priority: 0.6 },
     { path: '/host', changeFrequency: 'monthly', priority: 0.6 },
     { path: '/partner', changeFrequency: 'monthly', priority: 0.6 },
   ]

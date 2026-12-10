@@ -4,6 +4,7 @@ import type { NextProxy, ProxyConfig, NextRequest } from 'next/server'
 const PUBLIC_ROUTES = new Set([
   '/',
   '/about',
+  '/ho-tro/ho-ngheo',
   '/host',
   '/partner',
   '/stayea-club',

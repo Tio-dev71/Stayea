@@ -479,6 +479,7 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
       {/* Bottom Bar: Copyright & Language Switcher & Scroll to top */}
       <div className="relative z-10 w-full overflow-hidden border-t border-white/15">
         <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-5 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-white/90 drop-shadow">
+          <a href="/ho-tro/ho-ngheo" className="text-white underline underline-offset-4">Tìm nơi đề nghị rà soát hộ nghèo</a>
           <p className="font-normal text-white/85">
             © 2026 CÔNG TY TNHH TOP CÔNG NGHỆ VÀ NỘI DUNG SỐ • STAYEA. Tất cả quyền được bảo lưu.
           </p>

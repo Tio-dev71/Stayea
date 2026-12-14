@@ -55,6 +55,7 @@ export function ExperienceListingPage({ onNavigate, initialCategory }: Experienc
           price: p,
           formattedPrice: `${p.toLocaleString("vi-VN")}đ/khách`,
           imageUrl: db.imageUrl || "",
+          gallery: db.gallery,
         }
       })
       setExperiences(mapped)

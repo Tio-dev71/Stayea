@@ -6,7 +6,7 @@ import { ELECTRIC_MOTORBIKE } from "@/lib/rental-vehicles"
 import { bookingSearch } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import { LayoutGrid, List, ChevronDown, X, Car, Clock, CheckCircle2, MapPin, Ticket } from "lucide-react"
 import { TransportHero } from "./transport-hero"
 import type { InstantTransportQuoteSelection } from "./transport-hero"
@@ -91,6 +91,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
           priceUnit: `/ ${cleanUnit}`,
           features: features.map((feature: any) => ({ icon: "check", label: typeof feature === "string" ? feature : feature.label || feature.name || "" })),
           imageUrl: images[0] || "",
+          gallery: images,
         }
       }))
     }).catch(() => {
@@ -605,15 +606,16 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
                     key={item.id}
                     className="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col md:flex-row items-center gap-4 hover:shadow-md transition-shadow"
                   >
-                    <div className="relative w-full md:w-48 h-32 rounded-xl overflow-hidden shrink-0">
-                      <Image
+                    <button type="button" aria-label={`Xem chi tiết ${item.title}`} onClick={() => handleViewDetail(item)}
+                      className="relative w-full md:w-48 h-32 rounded-xl overflow-hidden shrink-0">
+                      <ServicePhoto
                         src={item.imageUrl}
                         alt={item.title}
                         fill
                         unoptimized
                         className="object-cover"
                       />
-                    </div>
+                    </button>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1">
                         <span className="text-xs font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md">

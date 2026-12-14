@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import {
   Heart,
   Star,
@@ -104,14 +104,16 @@ export function TransportCard({ item, onSelect }: TransportCardProps) {
     <div className="group bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs hover:shadow-md transition-all flex flex-col h-full">
       {/* 1. Card Image Header */}
       <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
-        <Image
-          src={item.imageUrl}
-          alt={item.title}
-          fill
-          unoptimized
-          className="object-cover object-center group-hover:scale-105 transition-transform duration-500"
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 20vw"
-        />
+        <button type="button" aria-label={`Xem chi tiết ${item.title}`} onClick={() => onSelect?.(item)} className="absolute inset-0 cursor-pointer">
+          <ServicePhoto
+            src={item.imageUrl}
+            alt={item.title}
+            fill
+            unoptimized
+            className="object-cover object-center group-hover:scale-105 transition-transform duration-500"
+            sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 20vw"
+          />
+        </button>
 
         {/* Top-left Promotional Badge */}
         {item.badge && (

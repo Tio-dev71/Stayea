@@ -60,6 +60,7 @@ export function PackageListingPage({ onNavigate, initialAudience }: PackageListi
           price: p,
           formattedPrice: `${p.toLocaleString("vi-VN")}đ/khách`,
           imageUrl: db.imageUrl || "",
+          gallery: db.gallery,
         }
       })
       setPackages(mapped)

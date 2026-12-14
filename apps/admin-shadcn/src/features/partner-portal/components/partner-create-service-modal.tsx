@@ -1,5 +1,6 @@
 "use client"
 
+import { ServicePhoto, ServicePhotoViewer } from "@/components/service-photos"
 import { useState, useRef, useEffect } from "react"
 import {
   Bold,
@@ -92,6 +93,7 @@ export function PartnerCreateServiceModal({
   )
 
   // Multi-Image Gallery State
+  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
   const [images, setImages] = useState<string[]>([])
   const [inputUrl, setInputUrl] = useState("")
   const [isDriveDetected, setIsDriveDetected] = useState(false)
@@ -113,6 +115,7 @@ export function PartnerCreateServiceModal({
 
   // Initialize or reset form state when modal opens or serviceToEdit changes
   useEffect(() => {
+    setPreviewIndex(null)
     const vehicle = serviceToEdit?.attributes
     setVehicleType(vehicle?.vehicleType || DEFAULT_VEHICLE)
     setGearbox(vehicle?.transmission === "Số sàn (MT)" ? vehicle.transmission : AUTOMATIC)
@@ -602,43 +605,41 @@ export function PartnerCreateServiceModal({
                         : "border-slate-200 hover:border-slate-400"
                         }`}
                     >
-                      <img
-                        src={img}
-                        alt={`Ảnh ${idx + 1}`}
-                        className="w-full h-full object-cover"
-                        onError={(e) => {
-                          (e.target as HTMLImageElement).src =
-                            "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=800&q=80"
-                        }}
-                      />
+                      <button
+                        type="button"
+                        aria-label={`Xem ảnh ${idx + 1}`}
+                        onClick={() => setPreviewIndex(idx)}
+                        className="absolute inset-0 cursor-zoom-in"
+                      >
+                        <ServicePhoto src={img} alt={`Ảnh ${idx + 1}`} fill unoptimized className="object-cover" />
+                        {isCover && (
+                          <span className="absolute top-1.5 left-1.5 bg-emerald-700 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1">
+                            <Crown className="w-2.5 h-2.5" />
+                            Ảnh bìa
+                          </span>
+                        )}
+                      </button>
 
-                      {/* Cover Badge */}
-                      {isCover && (
-                        <div className="absolute top-1.5 left-1.5 bg-emerald-700 text-white text-[9px] font-bold px-1.5 py-0.5 rounded shadow-sm flex items-center gap-1">
-                          <Crown className="w-2.5 h-2.5" />
-                          <span>Ảnh bìa</span>
-                        </div>
-                      )}
-
-                      {/* Overlay Actions (visible on touch, hover, and keyboard focus) */}
-                      <div className="absolute inset-0 bg-slate-900/60 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 p-1 backdrop-blur-2xs">
+                      <div className="absolute inset-x-1 bottom-1 flex items-center justify-end gap-1">
                         {!isCover && (
                           <button
                             type="button"
+                            aria-label={`Đặt ảnh ${idx + 1} làm bìa`}
+                            title="Đặt làm bìa"
                             onClick={() => handleMakeCover(idx)}
-                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer w-full justify-center shadow-xs"
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer size-8 justify-center shadow-xs"
                           >
                             <Crown className="w-3 h-3" />
-                            <span>Đặt làm bìa</span>
                           </button>
                         )}
                         <button
                           type="button"
+                          aria-label={`Xóa ảnh ${idx + 1}`}
+                          title="Xóa ảnh"
                           onClick={() => handleRemoveImage(idx)}
-                          className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer w-full justify-center shadow-xs"
+                          className="px-2 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white text-[10px] font-semibold flex items-center gap-1 transition-colors cursor-pointer size-8 justify-center shadow-xs"
                         >
                           <Trash2 className="w-3 h-3" />
-                          <span>Xóa ảnh</span>
                         </button>
                       </div>
                     </div>
@@ -901,6 +902,9 @@ export function PartnerCreateServiceModal({
             </button>
           </div>
         </form>
+        {previewIndex !== null && (
+          <ServicePhotoViewer photos={images} title={title || "Dịch vụ mới"} initialIndex={previewIndex} onClose={() => setPreviewIndex(null)} />
+        )}
       </div>
     </div>
   )

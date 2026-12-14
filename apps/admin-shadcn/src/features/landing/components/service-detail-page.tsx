@@ -10,7 +10,7 @@ import { getToken, getUser } from "@/lib/token"
 import { RichTextPreview } from "@/features/partner-portal/components/rich-text-preview"
 import * as React from "react"
 import { toast } from "sonner"
-import Image from "next/image"
+import { servicePhotos, ServicePhoto, ServicePhotoViewer } from "@/components/service-photos"
 import {
   ArrowLeft,
   Share2,
@@ -22,7 +22,6 @@ import {
   CheckCircle2,
   Check,
   ChevronRight,
-  ChevronLeft,
   X,
   FileCheck,
   Baby,
@@ -196,17 +195,7 @@ export function ServiceDetailPage({
     return fallbackEmptyItem
   }, [item, type, fallbackEmptyItem])
 
-  // Gallery images array
-  const galleryImages = React.useMemo(() => {
-    if (!activeItem) return []
-    if (Array.isArray(activeItem.gallery) && activeItem.gallery.length > 0) {
-      return activeItem.gallery.slice(0, 5)
-    }
-    const mainPhoto = activeItem.imageUrl
-    return [mainPhoto, ...(Array.isArray(activeItem.gallery) ? activeItem.gallery : [])]
-      .filter((photo: unknown): photo is string => typeof photo === "string" && photo.length > 0)
-      .slice(0, 5)
-  }, [activeItem?.imageUrl, activeItem?.gallery, type])
+  const galleryImages = servicePhotos(activeItem.imageUrl, activeItem.gallery, activeItem.images)
 
   // UI state
   const [isWishlisted, setIsWishlisted] = React.useState(false)
@@ -249,7 +238,6 @@ export function ServiceDetailPage({
   const [galleryModalOpen, setGalleryModalOpen] = React.useState(false)
   const [currentGalleryIndex, setCurrentGalleryIndex] = React.useState(0)
   const [selectedVariantIndex, setSelectedVariantIndex] = React.useState(0)
-  const [galleryCategory, setGalleryCategory] = React.useState<string>("all")
 
   // Booking calculations & dates
   const [search] = React.useState(() => bookingSearch(typeof window === "undefined" ? "" : window.location.search))
@@ -769,22 +757,27 @@ export function ServiceDetailPage({
         <div className="relative rounded-2xl sm:rounded-3xl overflow-hidden bg-slate-100 shadow-xs border border-slate-200/80 mb-8">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-2 h-[340px] sm:h-[420px] lg:h-[480px]">
             {/* Main Hero Photo (Full width when single image, 2 cols when multi-image) */}
-            <div
+            <button
+              type="button"
+              aria-label="Phóng to ảnh bìa"
+              disabled={!galleryImages.length}
               className={`relative ${galleryImages.length <= 1 ? "md:col-span-4" : "md:col-span-2"} h-full cursor-pointer group overflow-hidden`}
               onClick={() => {
                 setCurrentGalleryIndex(0)
                 setGalleryModalOpen(true)
               }}
             >
-              {galleryImages[0] ? <Image src={galleryImages[0]} alt={activeItem.title} fill priority className="object-cover group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none transition-transform duration-200 ease-out" sizes={galleryImages.length <= 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"} /> : <div className="absolute inset-0 bg-slate-100" />}
-              <div className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
-            </div>
+              {galleryImages[0] ? <ServicePhoto src={galleryImages[0]} alt={activeItem.title} fill priority className={type === "transport" ? "object-contain" : "object-cover motion-safe:group-hover:scale-105 transition-transform duration-200"} sizes={galleryImages.length <= 1 ? "100vw" : "(max-width: 768px) 100vw, 50vw"} /> : <span className="text-sm text-slate-500">Chưa có ảnh</span>}
+              <span className="absolute inset-0 bg-gradient-to-t from-black/40 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+            </button>
 
             {/* 4 Supporting Photos in 2x2 grid (only shown when > 1 image) */}
             {galleryImages.length > 1 && (
               <div className="hidden md:grid md:col-span-2 grid-cols-2 gap-2 h-full">
                 {galleryImages.slice(1, 5).map((img: string, idx: number) => (
-                  <div
+                  <button
+                    type="button"
+                    aria-label={`Phóng to ảnh ${idx + 2}`}
                     key={`grid-photo-${img}`}
                     className="relative h-full cursor-pointer group overflow-hidden bg-slate-100"
                     onClick={() => {
@@ -792,15 +785,15 @@ export function ServiceDetailPage({
                       setGalleryModalOpen(true)
                     }}
                   >
-                    <Image
+                    <ServicePhoto
                       src={img}
                       alt={`${activeItem.title} ảnh ${idx + 2}`}
                       fill
                       className="object-cover group-hover:scale-105 motion-reduce:transform-none motion-reduce:transition-none transition-transform duration-200 ease-out"
                       sizes="25vw"
                     />
-                    <div className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
-                  </div>
+                    <span className="absolute inset-0 bg-black/10 group-hover:bg-transparent transition-colors" />
+                  </button>
                 ))}
               </div>
             )}
@@ -1006,7 +999,7 @@ export function ServiceDetailPage({
             <div className="p-6 rounded-2xl bg-white border border-slate-200/80 shadow-xs">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div className="flex items-center gap-4">
-                  {activeItem.hostAvatar ? <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-slate-200 shrink-0 border border-slate-200"><Image src={activeItem.hostAvatar} alt={activeItem.hostName || ""} fill className="object-cover" /></div> : null}
+                  {activeItem.hostAvatar ? <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-slate-200 shrink-0 border border-slate-200"><ServicePhoto src={activeItem.hostAvatar} alt={activeItem.hostName || ""} fill className="object-cover" /></div> : null}
                   <div>
                     <h3 className="font-bold text-sm text-slate-900">{activeItem.hostName || "Thông tin chủ dịch vụ chưa cập nhật"}</h3>
                   </div>
@@ -1385,7 +1378,7 @@ export function ServiceDetailPage({
                 className="group cursor-pointer rounded-2xl overflow-hidden bg-white border border-slate-200/80 shadow-xs hover:shadow-lg hover:border-[#0c3b40]/30 transition-all duration-300"
               >
                 <div className="relative aspect-[16/11] w-full overflow-hidden bg-slate-100">
-                  <Image
+                  <ServicePhoto
                     src={relItem.imageUrl}
                     alt={relItem.title}
                     fill
@@ -1421,96 +1414,13 @@ export function ServiceDetailPage({
         </div>}
       </div>
 
-      {/* 6. Lightbox Fullscreen Gallery Modal */}
       {galleryModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/95 flex flex-col items-center justify-between p-4 sm:p-6 backdrop-blur-md">
-          {/* Top header */}
-          <div className="w-full max-w-6xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-white">
-            <div className="text-sm font-semibold">
-              Ảnh {currentGalleryIndex + 1} / {galleryImages.length} · {activeItem.title}
-            </div>
-
-            {/* Category tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto py-1">
-              {[
-                { id: "all", label: "Tất cả ảnh" },
-                { id: "room", label: "Phòng & Villa" },
-                { id: "pool", label: "Hồ bơi" },
-                { id: "beach", label: "Bãi biển riêng" },
-                { id: "dining", label: "Ẩm thực & Tiện ích" },
-              ].map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setGalleryCategory(tab.id)}
-                  className={`px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors ${
-                    galleryCategory === tab.id
-                      ? "bg-white text-slate-900 shadow-sm"
-                      : "bg-white/10 hover:bg-white/20 text-white"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setGalleryModalOpen(false)}
-              className="p-2 rounded-full bg-white/10 hover:bg-white/20 text-white transition-colors self-end sm:self-auto"
-              aria-label="Đóng thư viện ảnh"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-
-          {/* Main Photo with Controls */}
-          <div className="relative w-full max-w-4xl h-[55vh] sm:h-[65vh] my-auto flex items-center justify-center">
-            <button
-              type="button"
-              onClick={() => setCurrentGalleryIndex((prev) => (prev > 0 ? prev - 1 : galleryImages.length - 1))}
-              className="absolute left-2 sm:-left-12 z-10 p-2.5 rounded-full bg-white/20 hover:bg-white/40 text-white backdrop-blur-xs transition-colors"
-              aria-label="Ảnh trước"
-            >
-              <ChevronLeft className="w-6 h-6" />
-            </button>
-
-            <div className="relative w-full h-full rounded-2xl overflow-hidden shadow-2xl">
-              <Image
-                src={galleryImages[currentGalleryIndex]}
-                alt={`${activeItem.title} ảnh toàn cảnh`}
-                fill
-                className="object-contain"
-                sizes="(max-width: 1024px) 100vw, 1024px"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setCurrentGalleryIndex((prev) => (prev < galleryImages.length - 1 ? prev + 1 : 0))}
-              className="absolute right-2 sm:-right-12 z-10 p-2.5 rounded-full bg-white/20 hover:bg-white/40 text-white backdrop-blur-xs transition-colors"
-              aria-label="Ảnh tiếp theo"
-            >
-              <ChevronRight className="w-6 h-6" />
-            </button>
-          </div>
-
-          {/* Thumbnails strip */}
-          <div className="w-full max-w-4xl flex items-center justify-center gap-2 overflow-x-auto py-2">
-            {galleryImages.map((img: string, idx: number) => (
-              <button
-                key={`grid-photo-${img}`}
-                type="button"
-                onClick={() => setCurrentGalleryIndex(idx)}
-                className={`relative w-16 h-12 rounded-lg overflow-hidden shrink-0 border-2 transition-all ${
-                  currentGalleryIndex === idx ? "border-amber-400 scale-105" : "border-transparent opacity-60 hover:opacity-100"
-                }`}
-              >
-                <Image src={img} alt="Thumbnail" fill className="object-cover" sizes="64px" />
-              </button>
-            ))}
-          </div>
-        </div>
+        <ServicePhotoViewer
+          title={activeItem.title}
+          photos={galleryImages}
+          initialIndex={currentGalleryIndex}
+          onClose={() => setGalleryModalOpen(false)}
+        />
       )}
 
       {supplyBooking && !bookingModalOpen && !galleryModalOpen && <div className="lg:hidden fixed inset-x-0 bottom-0 z-40 flex items-center justify-between gap-3 border-t bg-white px-4 py-3 pb-[max(.75rem,env(safe-area-inset-bottom))]">

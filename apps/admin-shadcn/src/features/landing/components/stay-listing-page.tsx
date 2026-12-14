@@ -109,6 +109,7 @@ export function StayListingPage({ onNavigate, initialCategory }: StayListingPage
           pricePerNight: priceNum,
           formattedPrice: `${priceNum.toLocaleString("vi-VN")} đ`,
           imageUrl: db.imageUrl || "",
+          gallery: db.gallery,
           badge: db.badge ? { text: db.badge, variant: badgeVariant } : undefined,
           categoryId,
           area,

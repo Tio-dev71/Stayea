@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import Link from "next/link"
 import {
   Heart,
@@ -114,7 +114,7 @@ export function StayCard({ item, isListView = false, onSelect }: StayCardProps) 
     return (
       <div className="group flex flex-col sm:flex-row rounded-2xl overflow-hidden bg-white border border-slate-100 hover:border-slate-200 shadow-xs hover:shadow-md transition-all duration-300">
         <div className="relative w-full sm:w-64 h-48 shrink-0 overflow-hidden bg-slate-100">
-          <Image
+          <ServicePhoto
             src={item.imageUrl}
             alt={item.title}
             fill
@@ -175,7 +175,7 @@ export function StayCard({ item, isListView = false, onSelect }: StayCardProps) 
     <div role="button" tabIndex={0} onClick={onSelect} onKeyDown={(e) => { if (e.key === "Enter") onSelect?.() }} className="group cursor-pointer flex flex-col rounded-2xl overflow-hidden bg-white border border-slate-100 hover:border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.04)] hover:shadow-[0_8px_20px_rgba(0,0,0,0.08)] transition-all duration-300">
       {/* 1. Image Container with Top Badge + Wishlist + Bottom Rating */}
       <div className="relative aspect-[16/11] w-full overflow-hidden bg-slate-100">
-        <Image
+        <ServicePhoto
           src={item.imageUrl}
           alt={item.title}
           fill

@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import {
   Clock,
   Building,
@@ -99,7 +99,7 @@ export function PackageCard({
       <div role="button" tabIndex={0} onClick={onSelect} onKeyDown={(e) => { if (e.key === "Enter") onSelect?.() }} className="group cursor-pointer bg-white rounded-2xl border border-slate-100 shadow-[0_2px_12px_rgba(0,0,0,0.04)] hover:shadow-[0_8px_24px_rgba(0,0,0,0.08)] transition-all overflow-hidden flex flex-col sm:flex-row gap-4 p-3.5">
         {/* Left Thumbnail Image */}
         <div className="relative w-full sm:w-64 h-48 sm:h-auto rounded-xl overflow-hidden shrink-0">
-          <Image
+          <ServicePhoto
             src={item.imageUrl}
             alt={item.title}
             fill
@@ -185,7 +185,7 @@ export function PackageCard({
       <div>
         {/* Card Image Container */}
         <div className="relative aspect-[16/10] w-full overflow-hidden bg-slate-100">
-          <Image
+          <ServicePhoto
             src={item.imageUrl}
             alt={item.title}
             fill

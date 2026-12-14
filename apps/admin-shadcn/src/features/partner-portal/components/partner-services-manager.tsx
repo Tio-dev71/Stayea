@@ -1,5 +1,6 @@
 "use client"
 
+import { servicePhotos, ServicePhoto, ServicePhotoViewer } from "@/components/service-photos"
 import { useState } from "react"
 import {
   Building2,
@@ -37,6 +38,7 @@ export function PartnerServicesManager({
   onGoToInventory,
   onUpdateService,
 }: PartnerServicesManagerProps) {
+  const [preview, setPreview] = useState<{ title: string; photos: string[] } | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
@@ -142,7 +144,7 @@ export function PartnerServicesManager({
             const isActive = service.status === "active"
             const isPendingApproval = service.status === "pending_approval"
             const totalUnits = Number(service.attributes?.totalUnits) || Number(service.attributes?.capacity) || 1
-            const imageCount = Array.isArray(service.images) ? service.images.length : 1
+            const photos = servicePhotos(undefined, service.images)
 
             return (
               <div
@@ -155,19 +157,22 @@ export function PartnerServicesManager({
               >
                 {/* Image & Badges */}
                 <div className="relative h-44 w-full bg-slate-100 overflow-hidden">
-                  <img
-                    src={
-                      service.images?.[0] ||
-                      "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=800&q=80"
-                    }
-                    alt={service.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).src =
-                        "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?w=800&q=80"
-                    }}
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-80" />
+                  <button
+                    type="button"
+                    aria-label={`Xem ảnh ${service.title}`}
+                    disabled={!photos.length}
+                    onClick={() => setPreview({ title: service.title, photos })}
+                    className="absolute inset-0 cursor-zoom-in disabled:cursor-default"
+                  >
+                    <ServicePhoto
+                      src={photos[0] || ""}
+                      alt={service.title}
+                      fill
+                      unoptimized
+                      className="object-cover motion-safe:group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <span className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-80" />
+                  </button>
 
                   {/* Top Badges */}
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between">
@@ -206,11 +211,11 @@ export function PartnerServicesManager({
                   </div>
 
                   {/* Image Count Badge & Price Tag */}
-                  <div className="absolute bottom-2.5 left-3 right-3 flex items-end justify-between">
+                  <div className="pointer-events-none absolute bottom-2.5 left-3 right-3 flex items-end justify-between">
                     {/* Image count badge */}
                     <span className="px-2 py-0.5 rounded-md bg-black/60 backdrop-blur-md text-white text-[11px] font-medium flex items-center gap-1 border border-white/20">
                       <ImageIcon className="w-3 h-3 text-emerald-400" />
-                      <span>{imageCount} ảnh</span>
+                      <span>{photos.length} ảnh</span>
                     </span>
 
                     {/* Price Tag */}
@@ -332,6 +337,7 @@ export function PartnerServicesManager({
       )}
 
       {/* Create / Edit Service Modal */}
+      {preview && <ServicePhotoViewer {...preview} onClose={() => setPreview(null)} />}
       <PartnerCreateServiceModal
         isOpen={isCreateModalOpen}
         onClose={() => {

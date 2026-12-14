@@ -1,5 +1,8 @@
 "use client"
 
+import { BookingTransferPanel } from "./booking-transfer-panel"
+import type { BookingResult } from "@/lib/stayea-api-service"
+import { hotline, phoneHref, supportEmail, zaloHref } from "@/lib/stayea-contact"
 import { bookingSearch, calendarDay } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import { useStayeaRealtime } from "@/lib/stayea-realtime"
@@ -283,6 +286,7 @@ export function ServiceDetailPage({
   }
 
   // Booking Modal
+  const bookingDialogRef = React.useRef<HTMLDivElement>(null)
   const [bookingModalOpen, setBookingModalOpen] = React.useState(false)
   const [bookingSuccess, setBookingSuccess] = React.useState(false)
   const [confirmedAmount, setConfirmedAmount] = React.useState<number | null>(null)
@@ -461,17 +465,8 @@ export function ServiceDetailPage({
   } | null>(null)
   const [promoError, setPromoError] = React.useState<string | null>(null)
   const [isCheckingPromo, setIsCheckingPromo] = React.useState(false)
-  const [paymentSession, setPaymentSession] = React.useState<{
-    qrCodeUrl?: string
-    transactionRef?: string
-    amount?: number
-    paymentInstructions?: {
-      bankName?: string
-      accountNumber?: string
-      accountName?: string
-      transferContent?: string
-    }
-  } | null>(null)
+  const [paymentSession, setPaymentSession] = React.useState<BookingResult["transfer"]>()
+  const [expiresAt, setExpiresAt] = React.useState<string>()
 
   React.useEffect(() => {
     if (typeof window === "undefined") return
@@ -547,7 +542,8 @@ export function ServiceDetailPage({
     activeBookingCodeRef.current = ""
     setSepayPaidLive(false)
     setBookingSuccess(false)
-    setPaymentSession(null)
+    setPaymentSession(undefined)
+    setExpiresAt(undefined)
     setBookingModalOpen(true)
   }
 
@@ -597,6 +593,7 @@ export function ServiceDetailPage({
 
       if (result.success) {
         setConfirmedAmount(result.totalAmount)
+        setExpiresAt(result.expiresAt)
         setBookingCode(result.bookingCode)
         activeBookingCodeRef.current = result.bookingCode || ""
         setBookingSuccessMessage(result.message || "Đặt dịch vụ thành công!")
@@ -614,6 +611,7 @@ export function ServiceDetailPage({
           }
         }
         setBookingSuccess(true)
+        bookingDialogRef.current?.scrollTo({ top: 0 })
       } else {
         setQuoteRevision(n => n + 1)
         toast.error(result.message || "Không thể khởi tạo đặt chỗ. Vui lòng thử lại.")
@@ -1298,11 +1296,11 @@ export function ServiceDetailPage({
               <div className="pt-3 border-t border-slate-100 space-y-2.5">
                 <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wide flex items-center gap-1.5">
                   <PhoneCall className="w-3.5 h-3.5 text-[#0c3b40]" />
-                  <span>Tư vấn 1-1 Chuyên viên Phú Quốc</span>
+                  <span>{type === "transport" ? "Hỗ trợ đặt xe Stayea" : "Tư vấn 1-1 Chuyên viên Phú Quốc"}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-2">
                   <a
-                    href="https://zalo.me/0921724444"
+                    href={zaloHref}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs border border-blue-200 transition-colors shadow-2xs"
@@ -1311,13 +1309,23 @@ export function ServiceDetailPage({
                     <span>Chat Zalo 24/7</span>
                   </a>
                   <a
-                    href="tel:0921724444"
+                    href={phoneHref}
                     className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs border border-emerald-200 transition-colors shadow-2xs"
                   >
                     <PhoneCall className="w-3.5 h-3.5 text-emerald-700" />
-                    <span>0921 724 444</span>
+                    <span>{hotline}</span>
                   </a>
                 </div>
+                {type === "transport" && (
+                  <div className="space-y-2 text-xs text-slate-600">
+                    <a className="block text-center font-semibold text-teal-800 hover:underline" href={`mailto:${supportEmail}`}>{supportEmail}</a>
+                    {!byTrip && <details className="rounded-xl bg-slate-50 p-3">
+                      <summary className="cursor-pointer font-semibold">Tra cứu phạt nguội khi thuê xe</summary>
+                      <p className="my-2">Khi nhận và trả xe, hãy ghi lại biển số và giờ bàn giao để đối chiếu với đối tác nếu phát sinh vi phạm.</p>
+                      <a href="https://csgt.bocongan.gov.vn/tra-cuu-phat-nguoi" target="_blank" rel="noopener noreferrer" className="font-semibold text-teal-800 underline">Tra cứu trên cổng CSGT ↗</a>
+                    </details>}
+                  </div>
+                )}
                 <div className="flex items-center justify-center gap-3 text-[10px] text-slate-500 pt-0.5">
                   <span className="flex items-center gap-1">
                     <ShieldCheck className="w-3 h-3 text-emerald-600" /> Giá tốt nhất
@@ -1511,10 +1519,10 @@ export function ServiceDetailPage({
       </div>}
       {/* 7. Booking Confirmation Modal */}
       {bookingModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-200 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div ref={bookingDialogRef} className="bg-white rounded-3xl max-w-lg w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-slate-200 motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 duration-150">
             {bookingSuccess ? (
-              <div className="p-8 text-center space-y-4">
+              <div className="p-4 sm:p-8 text-center space-y-4 [overflow-wrap:anywhere]">
                 <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
                   <CheckCircle2 className="w-8 h-8" />
                 </div>
@@ -1547,9 +1555,9 @@ export function ServiceDetailPage({
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Số lượng khách:</span>
+                    <span className="text-slate-400">{type === "transport" && !byTrip ? "Xe thuê & khách:" : "Số lượng khách:"}</span>
                     <span className="font-semibold text-slate-900">
-                      {quantity > 1 ? quantity + " xe · " : ""}{adultCount} người lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
+                      {type === "transport" && !byTrip ? quantity + " xe · " : ""}{adultCount} người lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
                     </span>
                   </div>
                   <div className="flex justify-between">
@@ -1612,54 +1620,9 @@ export function ServiceDetailPage({
                     </p>
                   </div>
                 ) : (
-                  paymentSession?.qrCodeUrl ?
-                  <div className="p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-center space-y-3">
-                    <div className="flex items-center justify-between text-xs text-emerald-900 font-semibold px-1">
-                      <span>Quét mã VietQR chuyển khoản</span>
-                      <span className="text-[11px] bg-emerald-200/80 text-emerald-800 px-2 py-0.5 rounded-full font-mono font-bold">
-                        Giữ chỗ 15 phút
-                      </span>
-                    </div>
-
-                    <div className="bg-white p-3 rounded-xl border border-emerald-200 shadow-sm inline-block mx-auto">
-                      <img
-                        src={paymentSession?.qrCodeUrl}
-                        alt="VietQR thanh toán đặt chỗ STAYEA"
-                        className="w-48 h-auto mx-auto object-contain rounded-lg"
-                      />
-                    </div>
-
-                    <div className="text-[11px] text-slate-600 space-y-1 text-left bg-white/80 p-3 rounded-xl border border-emerald-100 font-mono">
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Ngân hàng:</span>
-                        <span className="font-bold text-slate-800">
-                          {paymentSession?.paymentInstructions?.bankName || "—"}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Số tài khoản:</span>
-                        <span className="font-bold text-slate-800 font-mono">
-                          {paymentSession?.paymentInstructions?.accountNumber || "—"}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Chủ tài khoản:</span>
-                        <span className="font-bold text-slate-800">
-                          {paymentSession?.paymentInstructions?.accountName || "—"}
-                        </span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-400">Nội dung CK:</span>
-                        <span className="font-bold text-emerald-700 font-mono">
-                          {paymentSession?.paymentInstructions?.transferContent || `STAYEA ${bookingCode}`}
-                        </span>
-                      </div>
-                    </div>
-                    <p className="text-[10px] text-slate-500 italic">
-                      * Hệ thống tự động xác nhận đơn ngay khi nhận được thông báo chuyển khoản thành công từ SePay.
-                    </p>
-                  </div>
-                : <p>Chưa có hướng dẫn chuyển khoản. Vui lòng liên hệ hỗ trợ với mã đặt dịch vụ.</p>)}
+                  <BookingTransferPanel transfer={paymentSession} totalAmount={confirmedAmount ?? payableAmount}
+                    bookingCode={bookingCode} expiresAt={expiresAt} />
+                )}
 
                 <div className="pt-2 flex flex-col sm:flex-row gap-2">
                   <button
@@ -1705,7 +1668,7 @@ export function ServiceDetailPage({
                         {type === "stay" ? currentRatePlan.name : activeItem.title}
                       </div>
                       <div className="text-slate-500 mt-0.5">
-                        {quantity > 1 ? quantity + " xe · " : ""}{checkInDate} → {endDate} · {adultCount} lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
+                        {type === "transport" && !byTrip ? quantity + " xe · " : ""}{checkInDate} → {endDate} · {adultCount} lớn {childCount > 0 ? `· ${childCount} trẻ em` : ""}
                       </div>
                     </div>
                     <div className="font-extrabold text-[#0c3b40] text-sm">

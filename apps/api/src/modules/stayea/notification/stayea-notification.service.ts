@@ -368,7 +368,7 @@ export class StayeaNotificationService {
           <div style="margin-top: 24px; padding: 16px; background: #f8fafc; border-radius: 12px; font-size: 13px; color: #475569;">
             <p style="margin: 0 0 8px; font-weight: bold; color: #0f172a;">Hướng Dẫn Nhận Phòng / Dịch Vụ:</p>
             <p style="margin: 0 0 4px;">• Quý khách vui lòng xuất trình mã đặt chỗ <strong>${safeBookingCode}</strong> hoặc hình ảnh voucher này cho quản gia/tài xế khi nhận phòng hoặc lên xe.</p>
-            <p style="margin: 0;">• Hotline Hỗ Trợ 24/7 của STAYEA Concierge: <strong>0921 724 444</strong> • Email: <strong>concierge@stayea.com</strong></p>
+            <p style="margin: 0;">• Hotline Hỗ Trợ 24/7 của STAYEA Concierge: <strong>09 1900 82 38</strong> • Email: <strong>hi.stayea.com@gmail.com</strong></p>
           </div>
         </div>
         <div style="background: #f1f5f9; padding: 16px; text-align: center; font-size: 12px; color: #64748b;">

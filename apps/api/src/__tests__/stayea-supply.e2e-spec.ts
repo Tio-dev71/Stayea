@@ -21,7 +21,7 @@ import {
   stayeaExperiencesTable,
 } from '@workspace/database'
 import { and, eq, inArray } from 'drizzle-orm'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { createDrizzleInstance } from '@/app/database/db.provider.js'
 import { businessDate } from '@/modules/stayea/booking/service-availability.js'
@@ -155,6 +155,48 @@ describe('stayea daily inventory against PostgreSQL', () => {
     await expect(reserve(home, 8, 8)).rejects.toThrow()
     await expect(reserve('missing', 10, 12)).rejects.toThrow()
     await expect(booking.quoteSupply(car, 'stay', date(10), date(12), 1)).rejects.toThrow()
+  })
+
+  it('charges 600,000 for one vehicle for three days and verifies a repeated notification against SePay', async () => {
+    vi.stubEnv('VIETQR_ACCOUNT_NO', '292222288888')
+    vi.stubEnv('VIETQR_ACCOUNT_NAME', 'CTY TNHH TOP CN VA NOI DUNG SO')
+    vi.stubEnv('VIETQR_BANK_ID', 'MB')
+    vi.stubEnv('SEPAY_VERIFY_WITH_API', 'true')
+    vi.stubEnv('SEPAY_API_KEY', 'isolated-test-key')
+    try {
+      const placed = (await booking.createBooking(id, {
+        bookingType: 'transport', title: 'Xe máy', destination: 'Phú Quốc',
+        startDate: date(40), endDate: date(43), quantity: 1, guestCount: 2,
+        paymentMethod: 'vietqr', totalAmount: 1, details: { serviceId: car },
+      }))!
+      expect(Number(placed.finalAmount)).toBe(600000)
+      const qr = new URL(placed.transfer!.qrCodeUrl)
+      expect(qr.pathname).toBe('/image/MB-292222288888-compact2.png')
+      expect(qr.searchParams.get('amount')).toBe('600000')
+      expect(qr.searchParams.get('accountName')).toBe('CTY TNHH TOP CN VA NOI DUNG SO')
+      expect(qr.searchParams.get('addInfo')).toBe('STAYEA ' + placed.bookingCode)
+      const wire = {
+        referenceCode: crypto.randomUUID(), accountNumber: '292222288888',
+        transferType: 'in', transferAmount: 600000, content: qr.searchParams.get('addInfo'),
+      }
+      const receipt = {
+        account_number: wire.accountNumber, reference_number: wire.referenceCode,
+        amount_in: 600000, amount_out: 0, bank_brand_name: 'MBBank', transfer_type: 'in',
+        transaction_content: 'MB.STAYEA' + placed.bookingCode.replaceAll('-', '') + '.FT26',
+      }
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ status: 'success', data: [receipt] })))
+      const payment = new StayeaPaymentService(db)
+      await expect(payment.handleSepayWebhook({ ...wire, transferAmount: 1 })).rejects.toThrow()
+      const results = await Promise.all([payment.handleSepayWebhook(wire), payment.handleSepayWebhook(wire)])
+      expect(results.every(r => r.success)).toBe(true)
+      const receipts = await db.select().from(stayeaPaymentTransactionsTable)
+        .where(eq(stayeaPaymentTransactionsTable.bookingId, placed.id))
+      expect(receipts).toHaveLength(1)
+      expect(receipts[0]?.status).toBe('success')
+    } finally {
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('prices each rental day, routes to the fleet owner and releases a cancelled car', async () => {

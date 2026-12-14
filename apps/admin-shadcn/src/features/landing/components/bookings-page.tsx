@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline, phoneHref } from "@/lib/stayea-contact"
 import * as React from "react"
 import {
   ArrowRight,
@@ -557,7 +558,7 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
               onClick={() => {
                 const esc = (s: string) =>
                   s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;")
-                const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>STAYEA E-Voucher ${esc(voucherModalItem.code)}</title></head><body style="font-family:system-ui,sans-serif;max-width:520px;margin:32px auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;"><div style="background:#0c3b40;color:#fff;padding:18px;border-radius:12px;text-align:center;"><h1 style="margin:0;font-size:18px;letter-spacing:2px;">STAYEA E-VOUCHER</h1><div style="margin-top:6px;font-family:monospace;font-size:20px;font-weight:700;">${esc(voucherModalItem.code)}</div></div><h2 style="font-size:16px;margin:18px 0 6px;">${esc(voucherModalItem.title)}</h2><p style="color:#475569;font-size:13px;margin:0 0 14px;">${esc(voucherModalItem.detailInfo)}</p>${voucherQrDataUrl ? `<div style="text-align:center;margin:16px 0;"><img src="${voucherQrDataUrl}" alt="QR" width="180" height="180"/></div>` : ""}<table style="width:100%;font-size:13px;border-collapse:collapse;"><tr><td style="padding:6px 0;color:#64748b;">Khách hàng</td><td style="text-align:right;font-weight:600;">${esc(customerName)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Thời gian</td><td style="text-align:right;font-weight:600;">${esc(voucherModalItem.dates)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Tổng tiền</td><td style="text-align:right;font-weight:700;color:#0c3b40;">${esc(voucherModalItem.price)}</td></tr></table><p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center;">Hotline STAYEA Concierge 24/7: 0921 724 444</p></body></html>`
+                const html = `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>STAYEA E-Voucher ${esc(voucherModalItem.code)}</title></head><body style="font-family:system-ui,sans-serif;max-width:520px;margin:32px auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;"><div style="background:#0c3b40;color:#fff;padding:18px;border-radius:12px;text-align:center;"><h1 style="margin:0;font-size:18px;letter-spacing:2px;">STAYEA E-VOUCHER</h1><div style="margin-top:6px;font-family:monospace;font-size:20px;font-weight:700;">${esc(voucherModalItem.code)}</div></div><h2 style="font-size:16px;margin:18px 0 6px;">${esc(voucherModalItem.title)}</h2><p style="color:#475569;font-size:13px;margin:0 0 14px;">${esc(voucherModalItem.detailInfo)}</p>${voucherQrDataUrl ? `<div style="text-align:center;margin:16px 0;"><img src="${voucherQrDataUrl}" alt="QR" width="180" height="180"/></div>` : ""}<table style="width:100%;font-size:13px;border-collapse:collapse;"><tr><td style="padding:6px 0;color:#64748b;">Khách hàng</td><td style="text-align:right;font-weight:600;">${esc(customerName)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Thời gian</td><td style="text-align:right;font-weight:600;">${esc(voucherModalItem.dates)}</td></tr><tr><td style="padding:6px 0;color:#64748b;">Tổng tiền</td><td style="text-align:right;font-weight:700;color:#0c3b40;">${esc(voucherModalItem.price)}</td></tr></table><p style="margin-top:18px;font-size:11px;color:#64748b;text-align:center;">Hotline STAYEA Concierge 24/7: ${hotline}</p></body></html>`
                 const blob = new Blob([html], { type: "text/html;charset=utf-8" })
                 const url = URL.createObjectURL(blob)
                 const link = document.createElement("a")
@@ -680,7 +681,7 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
               <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-100 space-y-2">
                 <div className="flex items-center gap-2">
                   <Phone className="w-4 h-4 text-emerald-600" />
-                  <span>Hotline khẩn cấp: <strong className="text-slate-900">0921 724 444</strong></span>
+                  <span>Hotline khẩn cấp: <a className="font-bold text-slate-900" href={phoneHref}>{hotline}</a></span>
                 </div>
                 <div className="flex items-center gap-2">
                   <Shield className="w-4 h-4 text-blue-600" />

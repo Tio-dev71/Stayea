@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline } from "@/lib/stayea-contact"
 import * as React from "react"
 import {
   AlertCircle,
@@ -277,7 +278,7 @@ export function AiConciergeWidget() {
         id: `ai-${Date.now()}`,
         role: "assistant",
         content:
-          "Dạ hệ thống AI đang cập nhật dữ liệu. Quý khách vui lòng chuyển sang tab 'Chuyên viên tư vấn' hoặc gọi Hotline 0921.724.444 để chuyên viên STAYEA hỗ trợ ngay nhé!",
+          `Dạ hệ thống AI đang cập nhật dữ liệu. Quý khách vui lòng chuyển sang tab 'Chuyên viên tư vấn' hoặc gọi Hotline ${hotline} để chuyên viên STAYEA hỗ trợ ngay nhé!`,
         timestamp: new Date().toLocaleTimeString("vi-VN", {
           hour: "2-digit",
           minute: "2-digit",
@@ -689,7 +690,7 @@ export function AiConciergeWidget() {
               </button>
             </form>
             <div className="flex items-center justify-between text-[10px] text-slate-400 mt-2 px-1">
-              <span>Hotline 24/7: 0921 724 444</span>
+              <span>Hotline 24/7: {hotline}</span>
               <span className="inline-flex items-center gap-1.5 text-emerald-400 font-medium">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                 <span>{chatMode === "ai" ? "Trực tuyến 24/7" : "Chuyên viên sẵn sàng"}</span>

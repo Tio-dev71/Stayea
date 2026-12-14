@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline, supportEmail } from "@/lib/stayea-contact"
 import * as React from "react"
 import Image from "next/image"
 import {
@@ -334,7 +335,7 @@ export function PartnerLoginPage({
                     type="button"
                     onClick={() =>
                       alert(
-                        "Quý đối tác vui lòng liên hệ bộ phận hỗ trợ STAYEA qua Hotline 0921 724 444 hoặc email hi.topmedia.vn@gmail.com để được cấp lại mật khẩu."
+                        `Quý đối tác vui lòng liên hệ bộ phận hỗ trợ STAYEA qua Hotline ${hotline} hoặc email ${supportEmail} để được cấp lại mật khẩu.`
                       )
                     }
                     className="text-[11px] text-emerald-400 hover:text-emerald-300 transition-colors"
@@ -593,7 +594,7 @@ export function PartnerLoginPage({
         {/* Bottom Note */}
         <div className="mt-4 text-center">
           <p className="text-[11px] text-slate-400/80">
-            © 2026 STAYEA Partner Network. Hotline Hợp Tác: 0921 724 444
+            © 2026 STAYEA Partner Network. Hotline Hợp Tác: {hotline}
           </p>
         </div>
       </div>

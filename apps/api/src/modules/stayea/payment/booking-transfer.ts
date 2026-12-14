@@ -1,14 +1,21 @@
 import { ServiceUnavailableException } from '@nestjs/common'
 
+import { stayeaPayee } from '@/app/config/stayea-payee'
+
+export function isExpiredHold(booking: { status: string; details?: { metadata?: Record<string, unknown> } | null }) {
+  const expiry = booking.details?.metadata?.expiresAt
+  return booking.status === 'pending' && typeof expiry === 'string' && !(Date.parse(expiry) > Date.now())
+}
+
 export function bookingTransfer(bookingCode: string, amount: number) {
-  const bankId = process.env.VIETQR_BANK_ID || 'MB'
+  const bankId = process.env.VIETQR_BANK_ID || stayeaPayee.bank
   const accountNumber = process.env.VIETQR_ACCOUNT_NO
   const accountName = process.env.VIETQR_ACCOUNT_NAME
   if (process.env.NODE_ENV === 'production' && (!accountNumber || !accountName)) {
     throw new ServiceUnavailableException('Thanh toán chuyển khoản tạm thời chưa được cấu hình.')
   }
-  const account = accountNumber || '292222288888'
-  const holder = accountName || 'CTY TNHH TOP CN VA NOI DUNG SO'
+  const account = accountNumber || stayeaPayee.account
+  const holder = accountName || stayeaPayee.holder
   const transferContent = `STAYEA ${bookingCode}`
   const params = new URLSearchParams({
     amount: String(amount),

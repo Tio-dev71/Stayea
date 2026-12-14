@@ -1,5 +1,7 @@
 "use client"
 
+import { BookingTransferPanel } from "./booking-transfer-panel"
+import type { BookingResult } from "@/lib/stayea-api-service"
 import { bookingSearch } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
@@ -113,12 +115,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   const [guestFlightNumber, setGuestFlightNumber] = React.useState("")
   const [guestPaymentMethod, setGuestPaymentMethod] = React.useState<"vietqr" | "checkin">("vietqr")
   const [isSubmittingTransport, setIsSubmittingTransport] = React.useState(false)
-  const [transportBookingResult, setTransportBookingResult] = React.useState<{
-    bookingCode: string
-    qrCodeUrl?: string
-    totalAmount: number
-    title: string
-  } | null>(null)
+  const [transportBookingResult, setTransportBookingResult] = React.useState<BookingResult | null>(null)
   const [transportBookingError, setTransportBookingError] = React.useState<string | null>(null)
 
   React.useEffect(() => {
@@ -230,12 +227,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       })
 
       if (res.success) {
-        setTransportBookingResult({
-          bookingCode: res.bookingCode,
-          qrCodeUrl: res.transfer?.qrCodeUrl,
-          totalAmount: res.totalAmount,
-          title: bookingTitle,
-        })
+        setTransportBookingResult({ ...res, title: bookingTitle })
       } else {
         setTransportBookingError(res.message || "Không thể đặt xe lúc này. Vui lòng thử lại.")
       }
@@ -658,8 +650,8 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
 
       {/* Unified 1-Step Transport Quick Booking Modal (Route Quote or Fleet Vehicle) */}
       {(selectedQuoteBooking || selectedTransport) && (
-        <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-slate-100 relative animate-in fade-in zoom-in-95 duration-200">
+        <div className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl max-w-lg w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-slate-100 relative animate-in fade-in zoom-in-95 duration-200">
             <button
               type="button"
               onClick={() => {
@@ -703,16 +695,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
                   </div>
                 </div>
 
-                {transportBookingResult.qrCodeUrl && (
-                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-                    <p className="text-[11px] font-bold text-emerald-900">Quét mã VietQR để xác nhận giữ xe ngay</p>
-                    <img
-                      src={transportBookingResult.qrCodeUrl}
-                      alt="VietQR đặt xe STAYEA"
-                      className="w-40 h-auto mx-auto rounded-xl bg-white p-1.5 border border-emerald-200"
-                    />
-                  </div>
-                )}
+                {guestPaymentMethod === "vietqr" && <BookingTransferPanel {...transportBookingResult} />}
 
                 <div className="flex flex-col sm:flex-row gap-2 pt-1">
                   <button

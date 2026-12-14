@@ -1,3 +1,4 @@
+import { hotline, supportEmail } from "@/lib/stayea-contact"
 import Link from "next/link"
 import { ShieldCheck, Scale, ArrowLeft, CheckCircle2, AlertTriangle, Phone, Mail, MapPin } from "lucide-react"
 
@@ -54,7 +55,7 @@ export default function TermsPage() {
             <li><strong>Mã số doanh nghiệp:</strong> 0109887766 do Sở KH&ĐT Thành phố Hà Nội cấp.</li>
             <li><strong>Địa chỉ trụ sở:</strong> Số 8/24, Ngách 47, Ngõ 255, Đường Lĩnh Nam, Phường Vĩnh Hưng, Quận Hoàng Mai, Hà Nội.</li>
             <li><strong>Chi nhánh điều phối Phú Quốc:</strong> Dương Đông, Thành phố Phú Quốc, Tỉnh Kiên Giang.</li>
-            <li><strong>Hotline hỗ trợ 24/7:</strong> 0921 724 444 • <strong>Email:</strong> hi.topmedia.vn@gmail.com</li>
+            <li><strong>Hotline hỗ trợ 24/7:</strong> {hotline} • <strong>Email:</strong> {supportEmail}</li>
           </ul>
         </div>
 
@@ -202,11 +203,11 @@ export default function TermsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-1">
             <div className="flex items-center gap-2">
               <Phone className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Hotline: 0921 724 444</span>
+              <span>Hotline: {hotline}</span>
             </div>
             <div className="flex items-center gap-2">
               <Mail className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>hi.topmedia.vn@gmail.com</span>
+              <span>{supportEmail}</span>
             </div>
             <div className="flex items-center gap-2">
               <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />

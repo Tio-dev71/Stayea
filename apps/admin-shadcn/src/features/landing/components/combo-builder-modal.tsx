@@ -1,5 +1,7 @@
 "use client"
 
+import { BookingTransferPanel } from "./booking-transfer-panel"
+import type { BookingResult } from "@/lib/stayea-api-service"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
 import { X, Sparkles, Building2, Car, Compass, CheckCircle2, Clock } from "lucide-react"
@@ -30,11 +32,7 @@ export function ComboBuilderModal({ open, onClose, onNavigate }: ComboBuilderMod
   const [customerEmail, setCustomerEmail] = React.useState("")
   const [isSubmitting, setIsSubmitting] = React.useState(false)
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null)
-  const [createdResult, setCreatedResult] = React.useState<{
-    bookingCode: string
-    totalAmount: number
-    title: string
-  } | null>(null)
+  const [createdResult, setCreatedResult] = React.useState<BookingResult | null>(null)
 
   React.useEffect(() => {
     if (!open) return
@@ -118,11 +116,7 @@ export function ComboBuilderModal({ open, onClose, onNavigate }: ComboBuilderMod
         },
       })
       if (res.success) {
-        setCreatedResult({
-          bookingCode: res.bookingCode,
-          totalAmount: res.totalAmount,
-          title: res.title,
-        })
+        setCreatedResult(res)
       } else {
         setErrorMsg(res.message || "Không thể đặt Combo lúc này.")
       }
@@ -134,8 +128,8 @@ export function ComboBuilderModal({ open, onClose, onNavigate }: ComboBuilderMod
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white rounded-3xl max-w-2xl w-full overflow-hidden shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4">
+      <div className="bg-white rounded-3xl max-w-2xl w-full max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain shadow-2xl border border-slate-200 animate-in fade-in zoom-in-95 duration-200">
         <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/80">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#0c3b40] text-white flex items-center justify-center">
@@ -185,16 +179,7 @@ export function ComboBuilderModal({ open, onClose, onNavigate }: ComboBuilderMod
                   </span>
                 </div>
               </div>
-              <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200 max-w-sm mx-auto">
-                <p className="text-[11px] font-bold text-emerald-900 mb-2">Quét VietQR để xác nhận trọn gói Combo</p>
-                <img
-                  src={`https://img.vietqr.io/image/MB-292222288888-compact2.png?amount=${createdResult.totalAmount}&addInfo=${encodeURIComponent(
-                    `STAYEA ${createdResult.bookingCode}`
-                  )}&accountName=${encodeURIComponent("CTY TNHH TOP CN VA NOI DUNG SO")}`}
-                  alt="VietQR Combo STAYEA"
-                  className="w-40 h-auto mx-auto rounded-xl bg-white p-1.5 border border-emerald-200"
-                />
-              </div>
+              <BookingTransferPanel {...createdResult} />
               <div className="flex justify-center gap-2">
                 <button
                   type="button"

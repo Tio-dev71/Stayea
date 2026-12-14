@@ -72,7 +72,7 @@ export function StayeaAdminMessagesPage({
             : "Vừa xong",
           unreadCount: c.unreadAdminCount || 0,
           isOnline: true,
-          phone: c.participantPhone || "0921 724 444",
+          phone: c.participantPhone || "",
           email: c.participantEmail || "Chưa cập nhật",
           location: c.metadata?.city || "Phú Quốc, Việt Nam",
           joinDate: c.createdAt

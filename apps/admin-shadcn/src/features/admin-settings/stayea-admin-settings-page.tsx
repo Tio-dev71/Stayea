@@ -1,5 +1,6 @@
 "use client"
 
+import { phoneDigits, supportEmail as defaultSupportEmail } from "@/lib/stayea-contact"
 import { useState } from "react"
 import { toast } from "sonner"
 import {
@@ -38,8 +39,8 @@ export function StayeaAdminSettingsPage({
   const [platformName, setPlatformName] = useState("STAYEA")
   const [companyName, setCompanyName] = useState("CÔNG TY TNHH TOP CÔNG NGHỆ VÀ NỘI DUNG SỐ")
   const [taxId, setTaxId] = useState("0109887766")
-  const [hotline, setHotline] = useState("0921724444")
-  const [supportEmail, setSupportEmail] = useState("hi.topmedia.vn@gmail.com")
+  const [hotline, setHotline] = useState(phoneDigits)
+  const [supportEmail, setSupportEmail] = useState(defaultSupportEmail)
   const [address, setAddress] = useState("Số 8/24, Ngách 47, Ngõ 255, Đường Lĩnh Nam, Phường Vĩnh Hưng, Quận Hoàng Mai, Thành phố Hà Nội, Việt Nam")
   const [currency, setCurrency] = useState("VND")
   const [timezone, setTimezone] = useState("Asia/Ho_Chi_Minh")

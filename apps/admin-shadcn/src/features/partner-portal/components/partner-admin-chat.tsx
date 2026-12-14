@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline, phoneHref } from "@/lib/stayea-contact"
 import { useState, useEffect, useRef, useCallback } from "react"
 import {
   Headphones,
@@ -159,11 +160,11 @@ export function PartnerAdminChat({ profile }: PartnerAdminChatProps) {
 
         <div className="flex items-center gap-3 text-xs">
           <a
-            href="tel:0921724444"
+            href={phoneHref}
             className="px-3.5 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 font-medium flex items-center gap-1.5 transition-colors"
           >
             <Phone className="w-3.5 h-3.5 text-emerald-700" />
-            <span>Hotline: 0921 724 444</span>
+            <span>Hotline: {hotline}</span>
           </a>
           <button
             type="button"

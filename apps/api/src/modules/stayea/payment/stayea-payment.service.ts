@@ -1,4 +1,5 @@
-import { bookingTransfer } from "./booking-transfer.js"
+import { verifySepayReceipt } from "./sepay-receipt.js"
+import { bookingTransfer, isExpiredHold } from "./booking-transfer.js"
 import {
   BadRequestException,
   ForbiddenException,
@@ -335,6 +336,11 @@ export class StayeaPaymentService {
       })
     }
 
+    if (isExpiredHold(booking) || ["completed", "cancelled", "refunded"].includes(booking.status) ||
+        booking.paymentMethod === "checkin" || booking.paymentStatus === "refunded" || Number(booking.finalAmount) <= 0) {
+      throw new BadRequestException("Đơn không còn đủ điều kiện thanh toán chuyển khoản.")
+    }
+
     const amount = Number(booking.finalAmount)
     const randomSuffix = Math.floor(100_000 + Math.random() * 900_000)
     const transactionRef = `TX-${dayjs().format("YYYYMMDD")}-${randomSuffix}`
@@ -597,13 +603,6 @@ export class StayeaPaymentService {
    * Handle Webhook Notification from SePay (Automated VietQR MBBank Payment Processing)
    */
   async handleSepayWebhook(payload: any, authHeader?: string) {
-    const transferType = String(payload?.transferType || "").toLowerCase()
-    const transferAmount = Number(payload?.transferAmount || payload?.amount || 0)
-    this.logger.log(
-      `[SePay Webhook] ref=${payload?.referenceCode || payload?.id || "n/a"} type=${transferType} amount=${transferAmount}`
-    )
-
-    // 1. Mandatory API Key verification (fail-closed in production)
     const configuredApiKey = (process.env["SEPAY_API_KEY"] || "")
       .trim()
       .replace(/^(Apikey|Bearer)\s+/i, "")
@@ -614,7 +613,12 @@ export class StayeaPaymentService {
         message: "SEPAY_API_KEY chưa được cấu hình trên môi trường production",
       })
     }
-    if (configuredApiKey) {
+    if (process.env.SEPAY_VERIFY_WITH_API === "true") {
+      if (payload?.transferType === "out" || (typeof payload?.content === "string" && !/STAYEA/i.test(payload.content))) {
+        return { success: true, ignored: true }
+      }
+      payload = await verifySepayReceipt(payload, configuredApiKey)
+    } else if (configuredApiKey) {
       const cleanToken = (authHeader || "")
         .trim()
         .replace(/^(Apikey|Bearer)\s+/i, "")
@@ -632,6 +636,8 @@ export class StayeaPaymentService {
       }
     }
 
+    const transferType = String(payload?.transferType || "").toLowerCase()
+    const transferAmount = Number(payload?.transferAmount || payload?.amount || 0)
     // 2. Filter out outgoing transactions (chỉ xử lý tiền vào)
     if (transferType === "out") {
       return {
@@ -717,8 +723,7 @@ export class StayeaPaymentService {
         if (prior.bookingId !== current.id || Number(prior.amount) !== transferAmount) throw new BadRequestException("Mã giao dịch không khớp đơn hoặc số tiền.")
         return { success: prior.status === "success", replayed: true, bookingCode: current.bookingCode }
       }
-      const expiresAt = current.details?.metadata?.expiresAt
-      const expired = current.status === "pending" && typeof expiresAt === "string" && Date.parse(expiresAt) <= Date.now()
+      const expired = isExpiredHold(current)
       if (expired || current.paymentMethod === "checkin" || !["pending", "confirmed"].includes(current.status) || current.paymentStatus === "paid" || transferAmount !== Number(current.finalAmount)) {
         const message = "Khoản chuyển cần đối soát do số tiền hoặc trạng thái đơn không khớp."
         await tx.insert(stayeaPaymentTransactionsTable).values({

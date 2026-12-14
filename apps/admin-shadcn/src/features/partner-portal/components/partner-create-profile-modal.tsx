@@ -53,7 +53,7 @@ export function PartnerCreateProfileModal({
         const cleanedPhone = phone.trim().replace(/[\s.-]/g, "")
         const vnPhoneRegex = /^(0[35789])[0-9]{8}$/
         if (!vnPhoneRegex.test(cleanedPhone)) {
-            toast.error("Số điện thoại không hợp lệ. Vui lòng nhập số di động 10 chữ số (VD: 0921724444).")
+            toast.error("Số điện thoại không hợp lệ. Vui lòng nhập số di động 10 chữ số.")
             return
         }
 

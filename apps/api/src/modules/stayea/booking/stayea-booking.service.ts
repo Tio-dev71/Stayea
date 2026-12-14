@@ -27,7 +27,7 @@ import {
   partnerServicesTable,
 } from "@workspace/database"
 import { checkSupply, isDailyUnit, calendarTime, lockSupply } from "./service-availability.js"
-import { bookingTransfer } from "../payment/booking-transfer.js"
+import { bookingTransfer, isExpiredHold } from "../payment/booking-transfer.js"
 import dayjs from "dayjs"
 import { getTableColumns, and, asc, desc, eq, gte, ilike, inArray, ne, or, sql } from "drizzle-orm"
 
@@ -118,7 +118,7 @@ export class StayeaBookingService {
         const [previous] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, bookingId)).limit(1)
         if (previous) {
           if (previous.details?.metadata?.requestFingerprint !== fingerprint) throw new ConflictException("Yêu cầu đặt lại đã thay đổi.")
-          if (previous.status === "cancelled" || previous.status === "refunded") throw new ConflictException("Đơn trước đã hết hiệu lực. Vui lòng tạo yêu cầu mới.")
+          if (previous.status === "cancelled" || previous.status === "refunded" || isExpiredHold(previous)) throw new ConflictException("Đơn trước đã hết hiệu lực. Vui lòng tạo yêu cầu mới.")
           return { ...previous, transfer: previous.paymentMethod === "vietqr" && previous.paymentStatus !== "paid" ? bookingTransfer(previous.bookingCode, Number(previous.finalAmount)) : undefined }
         }
       }

@@ -145,6 +145,7 @@ export interface AdminFleetQueueItem extends FleetVehicle {
 }
 
 export interface BookingResult {
+  expiresAt?: string
   transfer?: { amount: number; qrCodeUrl: string; paymentInstructions: { bankName: string; accountNumber: string; accountName: string; transferContent: string } }
   success: boolean
   id?: string
@@ -665,6 +666,7 @@ class StayeaApiService {
         return {
           success: true,
           transfer: booking.transfer,
+          expiresAt: booking.details?.metadata?.expiresAt,
           id: booking.id,
           bookingCode: booking.bookingCode,
           title: booking.title || payload.title,

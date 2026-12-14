@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { stayeaPayee } from './stayea-payee.js'
 
 /**
  * Environment variable schema definition
@@ -129,6 +130,7 @@ export const envSchema = z.object({
 
   PAYMENT_WEBHOOK_SECRET: z.string().optional(),
   SEPAY_API_KEY: z.string().optional(),
+  SEPAY_VERIFY_WITH_API: z.enum(['true', 'false']).optional(),
   VIETQR_BANK_ID: z.string().optional(),
   VIETQR_ACCOUNT_NO: z.string().optional(),
   VIETQR_ACCOUNT_NAME: z.string().optional(),
@@ -155,26 +157,25 @@ export const envSchema = z.object({
         message: 'PAYMENT_WEBHOOK_SECRET is required in production',
       })
     }
-    if (!data.SEPAY_API_KEY) {
+    if (!data.SEPAY_API_KEY?.trim() || data.SEPAY_API_KEY.startsWith('your-sepay-')) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['SEPAY_API_KEY'],
         message: 'SEPAY_API_KEY is required in production',
       })
     }
-    if (!data.VIETQR_ACCOUNT_NO) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['VIETQR_ACCOUNT_NO'],
-        message: 'VIETQR_ACCOUNT_NO is required in production',
-      })
-    }
-    if (!data.VIETQR_ACCOUNT_NAME) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['VIETQR_ACCOUNT_NAME'],
-        message: 'VIETQR_ACCOUNT_NAME is required in production',
-      })
+    for (const [key, expected] of Object.entries({
+      VIETQR_BANK_ID: stayeaPayee.bank,
+      VIETQR_ACCOUNT_NO: stayeaPayee.account,
+      VIETQR_ACCOUNT_NAME: stayeaPayee.holder,
+    })) {
+      if (data[key as keyof typeof data] !== expected) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: 'VietQR recipient does not match the approved SePay account',
+        })
+      }
     }
   }
 })

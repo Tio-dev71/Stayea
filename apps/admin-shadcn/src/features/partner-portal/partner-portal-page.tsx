@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline, supportEmail } from "@/lib/stayea-contact"
 import { useState, useEffect } from "react"
 import { toast } from "sonner"
 import {
@@ -925,9 +926,9 @@ export function PartnerPortalPage({
             &copy; 2026 STAYEA Partner Hub • Hệ thống Quản lý Đối tác Du lịch Phú Quốc
           </div>
           <div className="flex items-center gap-4 text-slate-500 font-medium">
-            <span>Hotline Hỗ Trợ: 0921 724 444</span>
+            <span>Hotline Hỗ Trợ: {hotline}</span>
             <span>•</span>
-            <span>Email: hi.topmedia.vn@gmail.com</span>
+            <span>Email: {supportEmail}</span>
           </div>
         </div>
       </footer>

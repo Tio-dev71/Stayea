@@ -1,5 +1,6 @@
 "use client"
 
+import { hotline, phoneHref, supportEmail } from "@/lib/stayea-contact"
 import * as React from "react"
 import Image from "next/image"
 import { MapPin, ArrowRight, Check, Phone, Mail, ArrowUp } from "lucide-react"
@@ -108,7 +109,7 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
       case "Câu hỏi thường gặp":
       case "FAQ":
       case "Liên hệ":
-        alert("Đang kết nối trung tâm hỗ trợ khách hàng STAYEA 24/7 (Hotline: 0921 724 444)...")
+        window.location.href = phoneHref
         break
       case "Điều khoản dịch vụ":
       case "Điều khoản sử dụng":
@@ -274,14 +275,14 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
               <div className="space-y-2.5 text-xs text-white/85">
                 <div className="flex items-center gap-2">
                   <Phone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <a href="tel:0921724444" className="hover:text-white transition-colors font-medium">
-                    0921 724 444
+                  <a href={phoneHref} className="hover:text-white transition-colors font-medium">
+                    {hotline}
                   </a>
                 </div>
                 <div className="flex items-center gap-2">
                   <Mail className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <a href="mailto:hi.topmedia.vn@gmail.com" className="hover:text-white transition-colors">
-                    hi.topmedia.vn@gmail.com
+                  <a href={`mailto:${supportEmail}`} className="hover:text-white transition-colors">
+                    {supportEmail}
                   </a>
                 </div>
                 <div className="flex items-start gap-2 pt-0.5">
@@ -327,14 +328,14 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
               <div className="space-y-2 text-xs text-white/90 pt-1">
                 <div className="flex items-center gap-2">
                   <Phone className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <a href="tel:0921724444" className="hover:text-white transition-colors font-medium">
-                    Hotline: 0921 724 444
+                  <a href={phoneHref} className="hover:text-white transition-colors font-medium">
+                    Hotline: {hotline}
                   </a>
                 </div>
                 <div className="flex items-center gap-2">
                   <Mail className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                  <a href="mailto:hi.topmedia.vn@gmail.com" className="hover:text-white transition-colors">
-                    hi.topmedia.vn@gmail.com
+                  <a href={`mailto:${supportEmail}`} className="hover:text-white transition-colors">
+                    {supportEmail}
                   </a>
                 </div>
                 <div className="flex items-start gap-2">

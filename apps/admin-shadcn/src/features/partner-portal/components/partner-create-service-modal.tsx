@@ -24,6 +24,7 @@ import {
   X,
 } from "lucide-react"
 import { toast } from "sonner"
+import { ELECTRIC_MOTORBIKE } from "@/lib/rental-vehicles"
 import { stayeaApi } from "@/lib/stayea-api-service"
 import type { BusinessType, PartnerServiceData } from "../types"
 import { RichTextPreview } from "./rich-text-preview"
@@ -50,6 +51,10 @@ function parseDriveUrl(input: string): { convertedUrl: string; isDrive: boolean 
 
   return { convertedUrl: trimmed, isDrive: false }
 }
+
+const DEFAULT_VEHICLE = "7 Chỗ (MPV)"
+const AUTOMATIC = "Số tự động (AT)"
+const ELECTRIC_DRIVE = "Động cơ điện"
 
 interface PartnerCreateServiceModalProps {
   isOpen: boolean
@@ -95,8 +100,10 @@ export function PartnerCreateServiceModal({
   // Specific Attributes
   const [bedrooms, setBedrooms] = useState(2)
   const [maxGuests, setMaxGuests] = useState(4)
-  const [vehicleType, setVehicleType] = useState("7 Chỗ (MPV)")
-  const [transmission, setTransmission] = useState("Số tự động (AT)")
+  const [vehicleType, setVehicleType] = useState(DEFAULT_VEHICLE)
+  const [gearbox, setGearbox] = useState(AUTOMATIC)
+  const isElectric = vehicleType === ELECTRIC_MOTORBIKE
+  const transmission = isElectric ? ELECTRIC_DRIVE : gearbox
   const [hasDriver, setHasDriver] = useState(false)
   const [duration, setDuration] = useState("8 tiếng")
   const [schedule, setSchedule] = useState("08:30 - 16:30")
@@ -106,6 +113,10 @@ export function PartnerCreateServiceModal({
 
   // Initialize or reset form state when modal opens or serviceToEdit changes
   useEffect(() => {
+    const vehicle = serviceToEdit?.attributes
+    setVehicleType(vehicle?.vehicleType || DEFAULT_VEHICLE)
+    setGearbox(vehicle?.transmission === "Số sàn (MT)" ? vehicle.transmission : AUTOMATIC)
+    setHasDriver(Boolean(vehicle?.hasDriver))
     if (serviceToEdit) {
       setTitle(serviceToEdit.title || "")
       setDescription(serviceToEdit.description || "")
@@ -122,9 +133,6 @@ export function PartnerCreateServiceModal({
       setTotalUnits(Number(attrs.totalUnits) || Number(attrs.capacity) || (businessType === "transport" ? 5 : 1))
       if (attrs.bedrooms) setBedrooms(Number(attrs.bedrooms))
       if (attrs.maxGuests) setMaxGuests(Number(attrs.maxGuests))
-      if (attrs.vehicleType) setVehicleType(attrs.vehicleType)
-      if (attrs.transmission) setTransmission(attrs.transmission)
-      if (attrs.hasDriver !== undefined) setHasDriver(Boolean(attrs.hasDriver))
       if (attrs.duration) setDuration(attrs.duration)
       if (attrs.schedule) setSchedule(attrs.schedule)
     } else {
@@ -386,7 +394,9 @@ export function PartnerCreateServiceModal({
               required
               placeholder={
                 businessType === "transport"
-                  ? "Ví dụ: Xe Máy Honda Wave Alpha 110cc Tiết Kiệm Xăng"
+                  ? isElectric
+                    ? "Ví dụ: Xe máy điện VinFast Evo200"
+                    : "Ví dụ: Xe Máy Honda Wave Alpha 110cc Tiết Kiệm Xăng"
                   : businessType === "tour"
                     ? "Ví dụ: Tour 4 Đảo Cano Cao Tốc & Lặn Ngắm San Hô Tự Nhiên"
                     : "Ví dụ: Villa Vườn Nhiệt Đới 2 Phòng Ngủ View Biển"
@@ -650,14 +660,16 @@ export function PartnerCreateServiceModal({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phân loại xe</label>
+                  <label htmlFor="partner-vehicle-type" className="block text-xs font-semibold text-slate-700 mb-1">Phân loại xe</label>
                   <select
+                    id="partner-vehicle-type"
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
                   >
                     <option value="Xe máy tay ga">Xe máy tay ga (Vision/AirBlade)</option>
                     <option value="Xe máy số">Xe máy số (Wave Alpha/Blade)</option>
+                    <option value={ELECTRIC_MOTORBIKE}>{ELECTRIC_MOTORBIKE}</option>
                     <option value="4 Chỗ Sedan">4 Chỗ Sedan (Vios/Accent)</option>
                     <option value="7 Chỗ (MPV)">7 Chỗ MPV (Xpander/Veloz)</option>
                     <option value="7 Chỗ SUV">7 Chỗ SUV (Fortuner/Everest)</option>
@@ -665,19 +677,28 @@ export function PartnerCreateServiceModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Loại truyền động</label>
+                  <label htmlFor="partner-transmission" className="block text-xs font-semibold text-slate-700 mb-1">Loại truyền động</label>
                   <select
+                    id="partner-transmission"
                     value={transmission}
-                    onChange={(e) => setTransmission(e.target.value)}
+                    disabled={isElectric}
+                    onChange={(e) => setGearbox(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
                   >
-                    <option value="Số tự động (AT)">Số tự động (AT)</option>
-                    <option value="Số sàn (MT)">Số sàn (MT)</option>
+                    {isElectric ? (
+                      <option value={ELECTRIC_DRIVE}>{ELECTRIC_DRIVE}</option>
+                    ) : (
+                      <>
+                        <option value={AUTOMATIC}>{AUTOMATIC}</option>
+                        <option value="Số sàn (MT)">Số sàn (MT)</option>
+                      </>
+                    )}
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Hình thức</label>
+                  <label htmlFor="partner-driver" className="block text-xs font-semibold text-slate-700 mb-1">Hình thức</label>
                   <select
+                    id="partner-driver"
                     value={hasDriver ? "yes" : "no"}
                     onChange={(e) => setHasDriver(e.target.value === "yes")}
                     className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-800 focus:outline-none focus:border-blue-500"
@@ -687,6 +708,11 @@ export function PartnerCreateServiceModal({
                   </select>
                 </div>
               </div>
+              {isElectric && (
+                <p className="text-xs leading-relaxed text-blue-900">
+                  Trong mô tả, hãy ghi quãng đường dự kiến mỗi lần sạc, mức pin khi giao xe và phí sạc hoặc đổi pin (nếu có).
+                </p>
+              )}
             </div>
           )}
 

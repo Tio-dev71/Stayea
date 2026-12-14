@@ -1,6 +1,7 @@
 "use client"
 
 import * as React from "react"
+import { ELECTRIC_RENTAL } from "@/lib/rental-vehicles"
 import {
   Bed,
   Trophy,
@@ -296,6 +297,7 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
         if (destination !== "Phú Quốc, Việt Nam") params.set("destination", selectedDestObj?.name || destination)
       } else {
         params.set("category", rental ? (serviceType.includes("máy") ? "motorbike-rental" : "car-rental") : serviceType.includes("riêng") ? "private-driver" : "airport-transfer")
+        if (serviceType === ELECTRIC_RENTAL) params.set("vehicle", "electric")
         params.set("pickup", pickupPoint)
         if (rental) params.set("quantity", String(vehicleQuantity))
       }
@@ -516,7 +518,8 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
                   {[
                     "Đưa đón sân bay",
                     "Thuê ô tô tự lái (4 - 7 chỗ)",
-                    "Thuê xe máy tay ga",
+                    "Thuê xe máy",
+                    ELECTRIC_RENTAL,
                     "Tài xế riêng theo ngày",
                     "Vé máy bay nội địa",
                   ].map((s) => (

@@ -2,6 +2,7 @@
 
 import { BookingTransferPanel } from "./booking-transfer-panel"
 import type { BookingResult } from "@/lib/stayea-api-service"
+import { ELECTRIC_MOTORBIKE } from "@/lib/rental-vehicles"
 import { bookingSearch } from "../booking-search"
 import { useBookingSubmission } from "@/features/landing/use-booking-submission"
 import * as React from "react"
@@ -39,6 +40,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
     onNavigate?.("service-detail", undefined, { type: "transport", item })
   }, [onNavigate])
   const [activeTab, setActiveTab] = React.useState<string>(initialTab || "all")
+  const [electricOnly, setElectricOnly] = React.useState(false)
   const [transportItems, setTransportItems] = React.useState<readonly TransportItem[]>([])
 
   React.useEffect(() => {
@@ -54,7 +56,9 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
           /xe máy|tay ga|xe số|motorbike|scooter|moto|wave|vision|air\s*blade|lead|vario|sirius|exciter|winner|pcx|nvx|\bsh\b|2 bánh/i.test(
             combined
           )
-        const typeId: TransportItem["serviceTypeId"] = /airport|sân bay|đưa đón/i.test(combined)
+        // A rental delivered to the airport is still a motorbike rental.
+        const airportTransfer = vehicleTypeRaw !== ELECTRIC_MOTORBIKE && /airport|sân bay|đưa đón/i.test(combined)
+        const typeId: TransportItem["serviceTypeId"] = airportTransfer
           ? "airport-transfer"
           : isMotorbike
             ? "motorbike-rental"
@@ -96,9 +100,10 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   }, [])
 
   React.useEffect(() => {
-    if (initialTab) {
-      setActiveTab(new URLSearchParams(window.location.search).get("category") || initialTab)
-    }
+    const params = new URLSearchParams(window.location.search)
+    const category = params.get("category") || initialTab || "all"
+    setActiveTab(category)
+    setElectricOnly(category === "motorbike-rental" && params.get("vehicle") === "electric")
   }, [initialTab])
   const [viewMode, setViewMode] = React.useState<"grid" | "list">("grid")
   const [sortBy, setSortBy] = React.useState<string>("popular")
@@ -245,12 +250,14 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
   const handleResetFilters = React.useCallback(() => {
     setFilters(INITIAL_FILTERS)
     setActiveTab("all")
+    setElectricOnly(false)
     setCurrentPage(1)
   }, [])
 
   // Sync tab change with service type filter
   function handleTabChange(tabId: string) {
     setActiveTab(tabId)
+    setElectricOnly(false)
     setCurrentPage(1)
     if (tabId === "all") {
       setFilters((prev) => ({ ...prev, selectedServiceTypes: [] }))
@@ -266,6 +273,8 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       if (activeTab !== "all" && item.serviceTypeId !== activeTab) {
         return false
       }
+
+      if (electricOnly && item.serviceType !== ELECTRIC_MOTORBIKE) return false
 
       // 2. Service type checkbox filter
       if (
@@ -330,7 +339,7 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
       // default: keep curated design order from reference design
       return 0
     })
-  }, [activeTab, filters, sortBy, transportItems])
+  }, [activeTab, electricOnly, filters, sortBy, transportItems])
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / itemsPerPage))
   const safePage = Math.min(currentPage, totalPages)
@@ -451,6 +460,21 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
           activeTab={activeTab}
           onTabChange={handleTabChange}
         />
+
+        {activeTab === "motorbike-rental" && (
+          <label className="mb-4 inline-flex cursor-pointer items-center gap-2 text-sm font-semibold text-teal-900">
+            <input
+              type="checkbox"
+              className="size-4 accent-teal-800"
+              checked={electricOnly}
+              onChange={(event) => {
+                setElectricOnly(event.target.checked)
+                setCurrentPage(1)
+              }}
+            />
+            Chỉ hiện xe máy điện
+          </label>
+        )}
 
         {/* 2-Column Content: Sidebar (Left) + Listings Grid (Right) */}
         <div className="flex flex-col lg:flex-row gap-6 items-start">

@@ -541,6 +541,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     expect(attempts.filter(x => x.status === 'fulfilled')).toHaveLength(1)
     const [order] = await db.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.serviceId, serviceId))
     expect(order?.quantity).toBe(3)
+    await expect(partner.deleteService(owner, serviceId)).rejects.toThrow('còn đơn')
     expect(Number(order?.commissionAmount)).toBe(3 * 50_000)
     await partner.partnerRespondOrder(owner, order!.id, {action: 'accept'})
     for (const vehicleId of vehicles) {
@@ -553,6 +554,7 @@ describe('stayea daily inventory against PostgreSQL', () => {
     await ret(vehicles[1]!, false, false)
     await expect(ret(vehicles[2]!, false, false)).rejects.toThrow()
     expect((await fleet.openOrderHandovers(owner, serviceId)).filter(h => !h.returnedAt)).toHaveLength(1)
+    await expect(partner.deleteService(owner, serviceId)).rejects.toThrow('chưa trả')
     // The third customer keeps the vehicle overnight past its scheduled return.
     await db.update(partnerOrdersTable).set({ startDate: date(-2), endDate: date(-1) }).where(eq(partnerOrdersTable.id, order!.id))
     await expect(booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 2)).rejects.toThrow()
@@ -561,6 +563,9 @@ describe('stayea daily inventory against PostgreSQL', () => {
     expect((await db.select().from(partnerOrdersTable).where(eq(partnerOrdersTable.id, order!.id)))[0]?.status).toBe('completed')
     await expect(booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 3)).rejects.toThrow()
     expect((await booking.quoteSupply(serviceId, 'transport', date(3), date(4), 1, 2)).amount).toBe(400000)
+    await partner.deleteService(owner, serviceId)
+    expect(await db.select().from(rentalHandoversTable).where(eq(rentalHandoversTable.orderId, order!.id))).toHaveLength(3)
+    expect((await partner.getPartnerOrders(owner)).some(o => o.id === order!.id)).toBe(true)
   })
 
   it('accepts one on-time bank receipt on concurrent delivery and queues the second bank transfer', async () => {
@@ -686,4 +691,64 @@ describe('stayea daily inventory against PostgreSQL', () => {
       .where(eq(stayeaBookingsTable.id, placed!.id))
     expect(closed).toMatchObject({ status: 'completed', paymentStatus: 'paid' })
   })
+
+  it('archives a fleet without deleting vehicles, supports retry and safely re-registers a plate', async () => {
+    const listing = await partner.createService(owner, {
+      title: 'Honda Wave', serviceType: 'transport', location: 'Phú Quốc', price: 150000, unit: 'ngày',
+    })
+    const vehicle = {
+      plate: 'QA' + id.slice(0, 8), registrationReference: 'test', insuranceUntil: date(60), maintenance: false,
+    }
+    const old = (await fleet.save(owner, listing.id, vehicle))!
+    try {
+      await fleet.verify(owner, old.id, id, vehicle.registrationReference, vehicle.insuranceUntil)
+      await expect(partner.deleteService('wrong', listing.id)).rejects.toThrow('quyền xóa')
+      await expect(fleet.save(owner, car, vehicle)).rejects.toThrow('dịch vụ khác')
+      expect((await fleet.list(owner, listing.id))).toHaveLength(1)
+      const retry = await Promise.all([partner.deleteService(owner, listing.id), partner.deleteService(owner, listing.id)])
+      expect(retry.every(result => result.success)).toBe(true)
+      expect((await partner.getPartnerServices(owner)).some(s => s.id === listing.id)).toBe(false)
+      expect((await partner.getAllActiveServices({ partnerId: owner })).some(s => s.id === listing.id)).toBe(false)
+      expect((await fleet.reviewList(owner)).some(v => v.id === old.id)).toBe(false)
+      expect(await partner.getInventory(listing.id)).toEqual([])
+      await expect(booking.quoteSupply(listing.id, 'transport', date(1), date(2), 1)).rejects.toThrow('chưa mở bán')
+      await expect(partner.updateService(owner, listing.id, { status: 'active' })).rejects.toThrow()
+      await expect(partner.adminUpdateServiceStatus(listing.id, { status: 'active' })).rejects.toThrow()
+      await expect(fleet.save(owner, listing.id, vehicle)).rejects.toThrow()
+      const restored = await fleet.save(owner, car, vehicle)
+      expect(restored).toMatchObject({ id: old.id, serviceId: car, verifiedAt: null })
+    } finally {
+      await db.delete(fleetVehiclesTable).where(eq(fleetVehiclesTable.id, old.id))
+    }
+  })
+
+  it('keeps paused listings editable and removes archived listings from the synchronized catalog', async () => {
+    const listing = await partner.createService(owner, {
+      title: 'Nhà thử', serviceType: 'stay', location: 'Phú Quốc', price: 500000, unit: 'đêm',
+    })
+    await partner.updateService(owner, listing.id, { status: 'inactive' })
+    expect((await partner.getPartnerServices(owner)).find(s => s.id === listing.id)?.status).toBe('inactive')
+    await partner.updateService(owner, listing.id, { status: 'active' })
+    const catalog = () => db.select().from(stayeaAccommodationsTable).where(eq(stayeaAccommodationsTable.id, listing.id))
+    expect(await catalog()).toHaveLength(1)
+    await db.update(partnerInventoryTable).set({ bookedSlots: 1 }).where(eq(partnerInventoryTable.serviceId, listing.id))
+    await expect(partner.deleteService(owner, listing.id)).rejects.toThrow('lịch đã đặt')
+    expect(await catalog()).toHaveLength(1)
+    await db.update(partnerInventoryTable).set({ bookedSlots: 0 }).where(eq(partnerInventoryTable.serviceId, listing.id))
+    await partner.deleteService(owner, listing.id)
+    await partner.syncServiceToCatalog(listing)
+    expect(await catalog()).toHaveLength(0)
+  })
+
+  it('serializes a new reservation and deletion of the same service', async () => {
+    const listing = await partner.createService(owner, {
+      title: 'Xe đưa đón', serviceType: 'transport', location: 'Phú Quốc', price: 200000, unit: 'chuyến',
+    })
+    const results = await Promise.allSettled([
+      reserve(listing.id, 2, 2), partner.deleteService(owner, listing.id),
+    ])
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1)
+    expect((await partner.getPartnerServices(owner)).some(s => s.id === listing.id)).toBe(results[0].status === 'fulfilled')
+  })
+
 })

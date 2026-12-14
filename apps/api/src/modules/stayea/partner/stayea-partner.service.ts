@@ -4,6 +4,7 @@ import { businessDate, checkSupply, isDailyUnit, fleetCapacity, physicalCapacity
 import { randomUUID } from "node:crypto"
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Inject,
   Injectable,
@@ -15,6 +16,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter"
 import type { OnModuleInit } from "@nestjs/common"
 import {
   fleetVehiclesTable,
+  rentalHandoversTable,
   partnerInventoryTable,
   partnerOrdersTable,
   partnerProfilesTable,
@@ -24,7 +26,7 @@ import {
   stayeaExperiencesTable,
   usersTable,
 } from "@workspace/database"
-import { and, desc, eq, gte, ilike, inArray, lte, or, sql } from "drizzle-orm"
+import { and, desc, eq, gte, ilike, inArray, isNull, lte, ne, or, sql } from "drizzle-orm"
 
 import { DB_TOKEN } from "@/app/database/db.port"
 import type {
@@ -68,17 +70,27 @@ export class StayeaPartnerService implements OnModuleInit {
     await this.syncAllExistingPartnerServices()
   }
 
-  async syncServiceToCatalog(service: any, hostName?: string) {
+  async syncServiceToCatalog(service: typeof partnerServicesTable.$inferSelect, hostName?: string) {
     try {
-      if (service?.status && service.status !== "active") {
-        await this.db
-          .delete(stayeaAccommodationsTable)
-          .where(eq(stayeaAccommodationsTable.id, service.id))
-          .catch(() => {})
-        await this.db
-          .delete(stayeaExperiencesTable)
-          .where(eq(stayeaExperiencesTable.id, service.id))
-          .catch(() => {})
+      // Re-read under the same lock as deletion. A delayed sync must not republish an archived listing.
+      await this.db.transaction(async tx => {
+        await lockSupply(tx, service.id)
+        const [current] = await tx.select().from(partnerServicesTable)
+          .where(eq(partnerServicesTable.id, service.id))
+        if (current) await this.writeCatalog(tx, current, hostName)
+      })
+    } catch (err) {
+      console.error(`[StayeaPartnerService] Error syncing service ${service.id} to catalog:`, err)
+    }
+  }
+
+  private async writeCatalog(tx: DrizzleDb, service: typeof partnerServicesTable.$inferSelect, hostName?: string) {
+      if (service.status !== "active") {
+        if (service.serviceType === "stay") {
+          await tx.delete(stayeaAccommodationsTable).where(eq(stayeaAccommodationsTable.id, service.id))
+        } else if (service.serviceType === "experience") {
+          await tx.delete(stayeaExperiencesTable).where(eq(stayeaExperiencesTable.id, service.id))
+        }
         return
       }
       const defaultStayImg = "https://images.unsplash.com/photo-1582719478250-c89cae4dc85b"
@@ -99,7 +111,7 @@ export class StayeaPartnerService implements OnModuleInit {
         }))
         const img = images[0] || defaultStayImg
 
-        await this.db
+        await tx
           .insert(stayeaAccommodationsTable)
           .values({
             id: service.id,
@@ -146,7 +158,7 @@ export class StayeaPartnerService implements OnModuleInit {
         const slug = `${toSlug(service.title || "tour")}-${service.id}`
         const img = images[0] || defaultExpImg
 
-        await this.db
+        await tx
           .insert(stayeaExperiencesTable)
           .values({
             id: service.id,
@@ -183,9 +195,6 @@ export class StayeaPartnerService implements OnModuleInit {
             },
           })
       }
-    } catch (err) {
-      console.error(`[StayeaPartnerService] Error syncing service ${service?.id} to catalog:`, err)
-    }
   }
 
   async syncAllExistingPartnerServices() {
@@ -473,7 +482,7 @@ export class StayeaPartnerService implements OnModuleInit {
           servicesCount: sql<number>`count(*)::int`,
         })
         .from(partnerServicesTable)
-        .where(inArray(partnerServicesTable.partnerId, partnerIds))
+        .where(and(inArray(partnerServicesTable.partnerId, partnerIds), ne(partnerServicesTable.status, "archived")))
         .groupBy(partnerServicesTable.partnerId),
       this.db
         .select({
@@ -483,7 +492,7 @@ export class StayeaPartnerService implements OnModuleInit {
         })
         .from(fleetVehiclesTable)
         .innerJoin(partnerServicesTable, eq(partnerServicesTable.id, fleetVehiclesTable.serviceId))
-        .where(inArray(partnerServicesTable.partnerId, partnerIds))
+        .where(and(inArray(partnerServicesTable.partnerId, partnerIds), ne(partnerServicesTable.status, "archived")))
         .groupBy(partnerServicesTable.partnerId),
     ])
 
@@ -514,8 +523,8 @@ export class StayeaPartnerService implements OnModuleInit {
         totalOrders,
         ordersCount: totalOrders,
         completedOrdersCount,
-        propertiesCount: servicesCount || 1,
-        servicesCount: servicesCount || 1,
+        propertiesCount: servicesCount,
+        servicesCount,
         fleetTotalCount,
         fleetVerifiedCount,
         fleetPendingCount,
@@ -613,7 +622,7 @@ export class StayeaPartnerService implements OnModuleInit {
     return this.db
       .select()
       .from(partnerServicesTable)
-      .where(eq(partnerServicesTable.partnerId, partnerId))
+      .where(and(eq(partnerServicesTable.partnerId, partnerId), ne(partnerServicesTable.status, "archived")))
       .orderBy(desc(partnerServicesTable.createdAt))
   }
 
@@ -762,7 +771,8 @@ export class StayeaPartnerService implements OnModuleInit {
       .where(
         and(
           eq(partnerServicesTable.id, serviceId),
-          eq(partnerServicesTable.partnerId, partnerId)
+          eq(partnerServicesTable.partnerId, partnerId),
+          ne(partnerServicesTable.status, "archived")
         )
       )
       .limit(1)
@@ -790,11 +800,13 @@ export class StayeaPartnerService implements OnModuleInit {
       .where(
         and(
           eq(partnerServicesTable.id, serviceId),
-          eq(partnerServicesTable.partnerId, partnerId)
+          eq(partnerServicesTable.partnerId, partnerId),
+          ne(partnerServicesTable.status, "archived")
         )
       )
       .returning()
 
+    if (!updated) throw new NotFoundException("Dịch vụ đã được gỡ.")
     // Automatically sync update into catalog (or remove if inactive/pending)
     if (updated) {
       await this.syncServiceToCatalog(updated)
@@ -813,41 +825,57 @@ export class StayeaPartnerService implements OnModuleInit {
     if (!partnerId) {
       throw new ForbiddenException("Không xác định được quyền đối tác")
     }
-    const [existing] = await this.db
-      .select()
-      .from(partnerServicesTable)
-      .where(
-        and(
-          eq(partnerServicesTable.id, serviceId),
-          eq(partnerServicesTable.partnerId, partnerId)
-        )
-      )
-      .limit(1)
+    const changed = await this.db.transaction(async tx => {
+      await lockSupply(tx, serviceId)
+      const [service] = await tx.select().from(partnerServicesTable)
+        .where(and(eq(partnerServicesTable.id, serviceId), eq(partnerServicesTable.partnerId, partnerId)))
+        .for("update")
+      if (!service) throw new NotFoundException("Không tìm thấy dịch vụ hoặc bạn không có quyền xóa.")
+      if (service.status === "archived") return false
 
-    if (!existing) {
-      throw new NotFoundException("Không tìm thấy dịch vụ hoặc bạn không có quyền xóa")
-    }
+      if (service.serviceType === "transport") {
+        const [busy] = await tx.select({ id: fleetVehiclesTable.id }).from(fleetVehiclesTable)
+          .leftJoin(rentalHandoversTable, and(
+            eq(rentalHandoversTable.vehicleId, fleetVehiclesTable.id),
+            isNull(rentalHandoversTable.returnedAt),
+          ))
+          .where(and(eq(fleetVehiclesTable.serviceId, serviceId), or(
+            eq(fleetVehiclesTable.status, "rented"),
+            sql`${rentalHandoversTable.vehicleId} IS NOT NULL`,
+          ))).limit(1)
+        if (busy) throw new ConflictException("Có xe chưa trả. Hãy hoàn tất biên bản trả xe trước khi xóa dịch vụ.")
+      }
 
-    await this.db
-      .delete(partnerServicesTable)
-      .where(
-        and(
-          eq(partnerServicesTable.id, serviceId),
-          eq(partnerServicesTable.partnerId, partnerId)
-        )
-      )
+      const [order] = await tx.select({ id: partnerOrdersTable.id }).from(partnerOrdersTable)
+        .where(and(eq(partnerOrdersTable.serviceId, serviceId),
+          inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved", "sent_to_partner", "partner_accepted", "in_progress"]),
+        )).limit(1)
+      const details = stayeaBookingsTable.details
+      const [booking] = await tx.select({ id: stayeaBookingsTable.id }).from(stayeaBookingsTable)
+        .where(and(inArray(stayeaBookingsTable.status, ["pending", "confirmed"]), or(
+          and(inArray(stayeaBookingsTable.bookingType, ["stay", "combo"]), sql`${details}->>'stayId' = ${serviceId}`),
+          and(inArray(stayeaBookingsTable.bookingType, ["experience", "combo"]), sql`coalesce(${details}->>'experienceId', ${details}->>'serviceId') = ${serviceId}`),
+          and(eq(stayeaBookingsTable.bookingType, "transport"), sql`coalesce(${details}->>'serviceId', ${details}->>'stayId', ${details}->'metadata'->>'catalogItemId') = ${serviceId}`),
+          and(eq(stayeaBookingsTable.bookingType, "package"), sql`coalesce(${details}->>'packageId', ${details}->>'serviceId') = ${serviceId}`),
+        ))).limit(1)
+      const [reserved] = await tx.select({ id: partnerInventoryTable.id }).from(partnerInventoryTable)
+        .where(and(eq(partnerInventoryTable.serviceId, serviceId), gte(partnerInventoryTable.date, businessDate()),
+          sql`${partnerInventoryTable.bookedSlots} > 0`)).limit(1)
+      if (order || booking || reserved) {
+        throw new ConflictException("Dịch vụ còn đơn hoặc lịch đã đặt. Hãy tạm dừng mở bán và xử lý các đơn trước khi xóa.")
+      }
 
-    // Also remove from catalog tables
-    await this.db
-      .delete(stayeaAccommodationsTable)
-      .where(eq(stayeaAccommodationsTable.id, serviceId))
-      .catch(() => {})
-
-    await this.db
-      .delete(stayeaExperiencesTable)
-      .where(eq(stayeaExperiencesTable.id, serviceId))
-      .catch(() => {})
-
+      // Keep fleet identity, contracts, PMS links and order history for reconciliation.
+      await tx.update(partnerServicesTable).set({ status: "archived" })
+        .where(eq(partnerServicesTable.id, serviceId))
+      await this.writeCatalog(tx, { ...service, status: "archived" })
+      await tx.update(partnerInventoryTable).set({ isAvailable: false })
+        .where(and(eq(partnerInventoryTable.serviceId, serviceId), gte(partnerInventoryTable.date, businessDate())))
+      return true
+    })
+    if (changed) this.eventEmitter?.emit("stayea.service.updated", {
+      partnerId, serviceId, status: "archived", action: "deleted",
+    })
     return { success: true, deletedId: serviceId }
   }
 
@@ -856,6 +884,8 @@ export class StayeaPartnerService implements OnModuleInit {
   // ==========================================
 
   async getInventory(serviceId: string, startDate?: string, endDate?: string) {
+    const [svc] = await this.db.select().from(partnerServicesTable).where(eq(partnerServicesTable.id, serviceId)).limit(1)
+    if (!svc || svc.status === "archived") return []
     let conditions = [eq(partnerInventoryTable.serviceId, serviceId)]
 
     if (startDate) {
@@ -882,8 +912,6 @@ export class StayeaPartnerService implements OnModuleInit {
       }
       throw new BadRequestException("Khoảng lịch không hợp lệ.")
     }
-    const [svc] = await this.db.select().from(partnerServicesTable).where(eq(partnerServicesTable.id, serviceId)).limit(1)
-    if (!svc) return []
     const used = await occupiedUnits(this.db, serviceId, first, last)
     const fleet = svc.serviceType === "transport" ? await fleetCapacity(this.db, serviceId, svc.attributes.requiresVerifiedFleet === true) : svc.serviceType === "stay" ? await physicalCapacity(this.db, serviceId, svc.partnerId, first, last) : () => Infinity
     const records = new Map(rows.map(row => [row.date, row]))
@@ -910,7 +938,7 @@ export class StayeaPartnerService implements OnModuleInit {
       )
       .limit(1)
 
-    if (!service) {
+    if (!service || service.status === "archived") {
       throw new NotFoundException("Dịch vụ không tồn tại hoặc không thuộc đối tác")
     }
 
@@ -1013,12 +1041,13 @@ export class StayeaPartnerService implements OnModuleInit {
 
     let dailyRental = false
     if (dto.serviceId) {
+      await lockSupply(tx, dto.serviceId)
       const [service] = await tx
         .select()
         .from(partnerServicesTable)
         .where(eq(partnerServicesTable.id, dto.serviceId))
         .limit(1)
-      if (!service || service.serviceType !== dto.serviceType) throw new NotFoundException("Dịch vụ không tồn tại hoặc sai loại.")
+      if (!service || service.status !== "active" || service.serviceType !== dto.serviceType) throw new NotFoundException("Dịch vụ không tồn tại hoặc sai loại.")
       if (!Number.isSafeInteger(quantity) || quantity < 1) throw new BadRequestException("Số lượng không hợp lệ.")
       if (service.serviceType === "stay" || service.serviceType === "transport") {
         dailyRental = service.serviceType === "transport" && isDailyUnit(service.unit)
@@ -1551,7 +1580,7 @@ export class StayeaPartnerService implements OnModuleInit {
     type?: string
     search?: string
   }) {
-    const conditions = []
+    const conditions = [ne(partnerServicesTable.status, "archived")]
     if (query?.status) {
       conditions.push(eq(partnerServicesTable.status, query.status as any))
     }
@@ -1614,7 +1643,7 @@ export class StayeaPartnerService implements OnModuleInit {
     const [existing] = await this.db
       .select()
       .from(partnerServicesTable)
-      .where(eq(partnerServicesTable.id, id))
+      .where(and(eq(partnerServicesTable.id, id), ne(partnerServicesTable.status, "archived")))
       .limit(1)
 
     if (!existing) {
@@ -1627,10 +1656,11 @@ export class StayeaPartnerService implements OnModuleInit {
         status: dto.status,
         updatedAt: new Date(),
       })
-      .where(eq(partnerServicesTable.id, id))
+      .where(and(eq(partnerServicesTable.id, id), ne(partnerServicesTable.status, "archived")))
       .returning()
 
-    if (updated && updated.status === "active") {
+    if (!updated) throw new NotFoundException("Dịch vụ đã được gỡ.")
+    if (updated.status === "active") {
       const [partner] = await this.db
         .select()
         .from(partnerProfilesTable)

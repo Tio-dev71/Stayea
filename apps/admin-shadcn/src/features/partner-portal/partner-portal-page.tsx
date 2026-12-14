@@ -216,10 +216,11 @@ export function PartnerPortalPage({
       setAllServices([])
       return
     }
+    let stale = false
     stayeaApi
-      .getCatalogServices()
+      .getPartnerServices(currentProfile.id)
       .then((raw) => {
-        if (Array.isArray(raw)) {
+        if (!stale) {
           const mapped: PartnerServiceData[] = raw.map((s: any) => ({
             id: s.id,
             partnerId: s.partnerId || s.partner_id || currentProfile.id,
@@ -238,8 +239,9 @@ export function PartnerPortalPage({
         }
       })
       .catch(() => {
-        setAllServices([])
+        if (!stale) toast.error("Không tải được danh sách dịch vụ. Vui lòng tải lại trang.")
       })
+    return () => { stale = true }
   }, [currentProfile?.id, servicesRevision])
 
   // 3. Load Orders for current partner
@@ -504,6 +506,8 @@ export function PartnerPortalPage({
       return
     }
     setAllServices((prev) => prev.filter((s) => s.id !== serviceId))
+    setServicesRevision((v) => v + 1)
+    toast.success("Đã gỡ dịch vụ khỏi danh sách và ngừng nhận đặt mới.")
   }
 
   // Update Service Details (Capacity, Images, Rich Description, etc.)
@@ -780,7 +784,7 @@ export function PartnerPortalPage({
                 <div className="space-y-4">
                   <div className="flex items-center justify-between">
                     <h3 className="text-lg font-bold text-slate-900 flex items-center gap-2">
-                      <span>Dịch Vụ Đang Mở Bán ({currentServices.length})</span>
+                      <span>Dịch vụ của bạn ({currentServices.length})</span>
                     </h3>
                     <button
                       type="button"

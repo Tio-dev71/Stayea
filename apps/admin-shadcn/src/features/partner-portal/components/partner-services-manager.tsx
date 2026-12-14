@@ -23,7 +23,7 @@ interface PartnerServicesManagerProps {
   services: PartnerServiceData[]
   onAddService: (newService: Omit<PartnerServiceData, "id" | "partnerId">) => void
   onToggleStatus: (serviceId: string) => void
-  onDeleteService: (serviceId: string) => void
+  onDeleteService: (serviceId: string) => Promise<void>
   onGoToInventory?: (serviceId: string) => void
   onUpdateService?: (serviceId: string, updatedData: Partial<PartnerServiceData>) => Promise<boolean> | void
 }
@@ -37,6 +37,7 @@ export function PartnerServicesManager({
   onGoToInventory,
   onUpdateService,
 }: PartnerServicesManagerProps) {
+  const [deleting, setDeleting] = useState<string | null>(null)
   const [searchTerm, setSearchTerm] = useState("")
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false)
   const [editingService, setEditingService] = useState<PartnerServiceData | null>(null)
@@ -302,19 +303,21 @@ export function PartnerServicesManager({
                       {/* Delete Button */}
                       <button
                         type="button"
-                        onClick={() => {
-                          if (
-                            typeof window !== "undefined" &&
-                            !window.confirm(
-                              `Xác nhận xóa dịch vụ "${service.title}"? Thao tác này không thể hoàn tác.`
-                            )
-                          ) {
-                            return
+                        disabled={deleting !== null}
+                        aria-busy={deleting === service.id}
+                        onClick={async () => {
+                          if (!window.confirm(
+                            `Xóa dịch vụ “${service.title}” khỏi danh sách và ngừng nhận đặt mới?\n\nHệ thống vẫn lưu lịch sử đơn${service.serviceType === "transport" ? " và hồ sơ xe" : ""}. Nếu chỉ muốn tạm dừng, hãy tắt mở bán.`
+                          )) return
+                          setDeleting(service.id)
+                          try {
+                            await onDeleteService(service.id)
+                          } finally {
+                            setDeleting(null)
                           }
-                          onDeleteService(service.id)
                         }}
                         aria-label={`Xóa dịch vụ ${service.title}`}
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-500 disabled:opacity-40 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
                         title="Xóa dịch vụ"
                       >
                         <Trash2 className="w-4 h-4" />

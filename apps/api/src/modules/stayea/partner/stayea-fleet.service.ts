@@ -15,7 +15,7 @@ import {
   rentalHandoversTable,
   stayeaBookingsTable,
 } from '@workspace/database'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, ne, sql } from 'drizzle-orm'
 
 import { DB_TOKEN } from '@/app/database/db.port';
 import type { DrizzleDb } from '@/app/database/db.port';
@@ -36,7 +36,7 @@ export class StayeaFleetService {
       .where(
         and(eq(partnerServicesTable.id, serviceId), eq(partnerServicesTable.partnerId, partnerId)),
       )
-    if (!service || service.serviceType !== 'transport')
+    if (!service || service.status === 'archived' || service.serviceType !== 'transport')
       throw new NotFoundException('Không tìm thấy dịch vụ xe của đối tác.')
     return service
   }
@@ -75,7 +75,7 @@ export class StayeaFleetService {
       })
       .from(fleetVehiclesTable)
       .innerJoin(partnerServicesTable, eq(partnerServicesTable.id, fleetVehiclesTable.serviceId))
-      .where(eq(partnerServicesTable.partnerId, partnerId))
+      .where(and(eq(partnerServicesTable.partnerId, partnerId), ne(partnerServicesTable.status, 'archived')))
       .orderBy(sql`${fleetVehiclesTable.verifiedAt} is not null`, fleetVehiclesTable.plate)
   }
 
@@ -98,6 +98,7 @@ export class StayeaFleetService {
       .from(fleetVehiclesTable)
       .innerJoin(partnerServicesTable, eq(partnerServicesTable.id, fleetVehiclesTable.serviceId))
       .innerJoin(partnerProfilesTable, eq(partnerProfilesTable.id, partnerServicesTable.partnerId))
+      .where(ne(partnerServicesTable.status, 'archived'))
       .orderBy(sql`${fleetVehiclesTable.verifiedAt} is not null`, fleetVehiclesTable.plate)
   }
 
@@ -117,7 +118,7 @@ export class StayeaFleetService {
           eq(fleetVehiclesTable.registrationReference, registrationReference),
           eq(fleetVehiclesTable.insuranceUntil, insuranceUntil),
           sql`${fleetVehiclesTable.insuranceUntil} >= ${businessDate()}`,
-          sql`${fleetVehiclesTable.serviceId} in (select ${partnerServicesTable.id} from ${partnerServicesTable} where ${partnerServicesTable.partnerId} = ${partnerId})`,
+          sql`${fleetVehiclesTable.serviceId} in (select ${partnerServicesTable.id} from ${partnerServicesTable} where ${partnerServicesTable.partnerId} = ${partnerId} and ${partnerServicesTable.status} <> 'archived')`,
         ),
       )
       .returning()
@@ -156,21 +157,32 @@ export class StayeaFleetService {
         .select()
         .from(fleetVehiclesTable)
         .where(eq(fleetVehiclesTable.plate, plate))
-        .limit(1)
+        .for('update')
       const values = {
         registrationReference: ref,
         insuranceUntil: input.insuranceUntil,
         status: input.maintenance ? ('maintenance' as const) : ('available' as const),
       }
       if (vehicle) {
-        if (vehicle.serviceId !== serviceId || vehicle.status === 'rented')
-          throw new ConflictException('Xe đang thuê hoặc đã được đăng ký ở dịch vụ khác.')
+        const moving = vehicle.serviceId !== serviceId
+        if (vehicle.status === 'rented') throw new ConflictException('Xe đang được cho thuê.')
+        if (moving) {
+          // Reuse the same vehicle ID so previous contracts still refer to the correct vehicle.
+          const [previous] = await tx.select({ id: partnerServicesTable.id }).from(partnerServicesTable)
+            .where(and(
+              eq(partnerServicesTable.id, vehicle.serviceId),
+              eq(partnerServicesTable.partnerId, partnerId),
+              eq(partnerServicesTable.status, 'archived'),
+            ))
+          if (!previous) throw new ConflictException('Xe đã được đăng ký ở dịch vụ khác.')
+        }
         return (
           await tx
             .update(fleetVehiclesTable)
             .set({
               ...values,
-              ...(ref !== vehicle.registrationReference ||
+              serviceId,
+              ...(moving || ref !== vehicle.registrationReference ||
               input.insuranceUntil !== vehicle.insuranceUntil
                 ? { verifiedAt: null, verifiedBy: null }
                 : {}),

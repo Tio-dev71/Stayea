@@ -132,6 +132,17 @@ export class StayeaBookingService {
         verifiedTotal = supply.amount
         if (dto.bookingType !== "combo") dto = { ...dto, title: supply.title, destination: supply.location }
       }
+      const experienceId = dto.bookingType === "experience"
+        ? dto.details?.experienceId || dto.details?.serviceId
+        : dto.bookingType === "combo" ? dto.details?.experienceId : undefined
+      if (experienceId) {
+        await lockSupply(tx, experienceId)
+        const [listing] = await tx.select({ status: partnerServicesTable.status, type: partnerServicesTable.serviceType })
+          .from(partnerServicesTable).where(eq(partnerServicesTable.id, experienceId))
+        if (listing && (listing.status !== "active" || listing.type !== "experience")) {
+          throw new ConflictException("Trải nghiệm này không còn mở bán.")
+        }
+      }
       if (dto.bookingType === "experience") {
         const expId = dto.details?.experienceId || dto.details?.serviceId
         if (!expId) {

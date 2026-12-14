@@ -25,7 +25,7 @@ import {
   stayeaPmsServiceItemsTable,
   stayeaPmsStaffRolesTable,
 } from "@workspace/database"
-import { and, desc, eq, gte, inArray, lte, or, sql } from "drizzle-orm"
+import { and, desc, eq, gte, inArray, lte, ne, or, sql } from "drizzle-orm"
 
 import { DB_TOKEN } from "@/app/database/db.port"
 import type { DrizzleDb } from "@/app/database/db.port"
@@ -82,7 +82,8 @@ export class StayeaPmsService {
         .where(
           and(
             eq(partnerServicesTable.id, dto.serviceId),
-            eq(partnerServicesTable.partnerId, partnerId)
+            eq(partnerServicesTable.partnerId, partnerId),
+            ne(partnerServicesTable.status, "archived")
           )
         )
         .limit(1)

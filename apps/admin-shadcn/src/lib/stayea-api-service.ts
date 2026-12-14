@@ -1549,6 +1549,15 @@ class StayeaApiService {
     }
   }
 
+  async getPartnerServices(partnerId: string): Promise<any[]> {
+    const res = await this.fetchWithAuth(`/api/stayea/partner/services?partnerId=${encodeURIComponent(partnerId)}`)
+    if (!res.ok) throw new Error((await this.extractErrorMessage(res)) || "Không tải được dịch vụ của bạn.")
+    const json = await res.json()
+    const services = json.data ?? json
+    if (!Array.isArray(services)) throw new Error("Danh sách dịch vụ không hợp lệ.")
+    return services
+  }
+
   async createPartnerService(payload: Record<string, unknown>): Promise<any | null> {
     try {
       const cleanPayload: Record<string, unknown> = {

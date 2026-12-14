@@ -104,7 +104,7 @@ export const partnerServicesTable = pgTable(
       .notNull()
       .default({}),
     status: text("status", {
-      enum: ["active", "inactive", "pending_approval"],
+      enum: ["active", "inactive", "pending_approval", "archived"],
     })
       .notNull()
       .default("active"),

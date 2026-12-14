@@ -121,7 +121,7 @@ export function StayeaAdminHostsPage({
       .then((orders) => {
         if (Array.isArray(orders)) {
           const pending = orders.filter(
-            (o: any) => o.status === "pending_admin" || o.status === "sent_to_partner"
+            (o: any) => o.status === "pending_admin" && !o.expired
           ).length
           setPendingOrdersCount(pending)
         }
@@ -526,6 +526,8 @@ export function StayeaAdminHostsPage({
               />
             ) : adminSection === "approval_queue" ? (
               <AdminOrderApprovalQueue
+                revision={badgesRevision}
+                onCountChange={setPendingOrdersCount}
                 onNavigatePartnerHub={() => router.push("/hub")}
               />
             ) : adminSection === "payout_requests" ? (

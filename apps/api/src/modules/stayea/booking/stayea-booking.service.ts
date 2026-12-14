@@ -15,6 +15,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter"
 import { Cron, CronExpression } from "@nestjs/schedule"
 import {
   stayeaBookingsTable,
+  stayeaAccommodationsTable,
   stayeaClubProfilesTable,
   stayeaClubPointsTransactionsTable,
   stayeaExperiencesTable,
@@ -657,9 +658,25 @@ export class StayeaBookingService {
       conditions.push(eq(stayeaBookingsTable.bookingType, query.bookingType as any))
     }
 
+    // Resolve legacy bookings too. A cover must belong to the booked item, even after archival.
+    const details = stayeaBookingsTable.details
+    const serviceId = sql<string>`case
+      when ${stayeaBookingsTable.bookingType} in ('stay','combo') then ${details}->>'stayId'
+      when ${stayeaBookingsTable.bookingType} = 'transport' then coalesce(${details}->>'serviceId', ${details}->>'stayId', ${details}->'metadata'->>'catalogItemId')
+      when ${stayeaBookingsTable.bookingType} = 'experience' then coalesce(${details}->>'experienceId', ${details}->>'serviceId')
+      when ${stayeaBookingsTable.bookingType} = 'package' then coalesce(${details}->>'packageId', ${details}->>'serviceId')
+    end`
     const items = await this.db
-      .select()
+      .select({
+        ...getTableColumns(stayeaBookingsTable),
+        imageUrl: sql<string | null>`coalesce(nullif(${partnerServicesTable.images}->>0, ''),
+          ${stayeaAccommodationsTable.imageUrl}, ${stayeaExperiencesTable.imageUrl}, ${stayeaPackagesTable.imageUrl})`,
+      })
       .from(stayeaBookingsTable)
+      .leftJoin(partnerServicesTable, eq(partnerServicesTable.id, serviceId))
+      .leftJoin(stayeaAccommodationsTable, and(inArray(stayeaBookingsTable.bookingType, ["stay", "combo"]), eq(stayeaAccommodationsTable.id, serviceId)))
+      .leftJoin(stayeaExperiencesTable, and(eq(stayeaBookingsTable.bookingType, "experience"), eq(stayeaExperiencesTable.id, serviceId)))
+      .leftJoin(stayeaPackagesTable, and(eq(stayeaBookingsTable.bookingType, "package"), eq(stayeaPackagesTable.id, serviceId)))
       .where(and(...conditions))
       .orderBy(desc(stayeaBookingsTable.createdAt))
       .limit(query.limit ?? 20)

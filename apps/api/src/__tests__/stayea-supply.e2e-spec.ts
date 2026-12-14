@@ -112,10 +112,11 @@ describe('stayea daily inventory against PostgreSQL', () => {
     await db
       .delete(stayeaPaymentTransactionsTable)
       .where(eq(stayeaPaymentTransactionsTable.userId, id))
-    const vehicles = await db.select().from(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, [car, id + '-rental-group']))
+    const ownedServices = db.select({ id: partnerServicesTable.id }).from(partnerServicesTable).where(eq(partnerServicesTable.partnerId, owner))
+    const vehicles = await db.select().from(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, ownedServices))
     for (const v of vehicles)
       await db.delete(rentalHandoversTable).where(eq(rentalHandoversTable.vehicleId, v.id))
-    await db.delete(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, [car, id + '-rental-group']))
+    await db.delete(fleetVehiclesTable).where(inArray(fleetVehiclesTable.serviceId, ownedServices))
     await db.delete(partnerOrdersTable).where(eq(partnerOrdersTable.partnerId, owner))
     await db.delete(stayeaBookingsTable).where(eq(stayeaBookingsTable.userId, id))
     await db.delete(partnerInventoryTable).where(eq(partnerInventoryTable.partnerId, owner))
@@ -170,6 +171,16 @@ describe('stayea daily inventory against PostgreSQL', () => {
         paymentMethod: 'vietqr', totalAmount: 1, details: { serviceId: car },
       }))!
       expect(Number(placed.finalAmount)).toBe(600000)
+      const queued = (await partner.getAdminOrders({ partnerId: owner })).find(row => row.bookingId === placed.id)!
+      expect(queued).toMatchObject({ status: 'pending_admin', canPreapprove: true, paymentStatus: 'unpaid' })
+      await expect(partner.adminApproveOrder(queued.id)).rejects.toThrow('chờ thanh toán')
+      const decisions = await Promise.allSettled([1, 2].map(() => partner.adminApproveOrder(queued.id, { preapprove: true })))
+      expect(decisions.filter(d => d.status === 'fulfilled')).toHaveLength(1)
+      expect((await partner.getAdminOrders({ partnerId: owner })).find(row => row.id === queued.id)?.status).toBe('admin_approved')
+      const [held] = await db.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, placed.id))
+      expect(held).toMatchObject({ status: 'pending', paymentStatus: 'unpaid' })
+      expect(held?.details.metadata?.expiresAt).toBe(placed.details.metadata?.expiresAt)
+      await expect(partner.adminRejectOrder(queued.id, 'stale', 'pending_admin')).rejects.toThrow('thay đổi')
       const qr = new URL(placed.transfer!.qrCodeUrl)
       expect(qr.pathname).toBe('/image/MB-292222288888-compact2.png')
       expect(qr.searchParams.get('amount')).toBe('600000')
@@ -192,6 +203,10 @@ describe('stayea daily inventory against PostgreSQL', () => {
       const receipts = await db.select().from(stayeaPaymentTransactionsTable)
         .where(eq(stayeaPaymentTransactionsTable.bookingId, placed.id))
       expect(receipts).toHaveLength(1)
+      expect((await partner.getAdminOrders({ partnerId: owner })).find(row => row.id === queued.id)).toMatchObject({
+        status: 'sent_to_partner', paymentStatus: 'paid',
+      })
+      await expect(partner.adminRejectOrder(queued.id, 'stale', 'admin_approved')).rejects.toThrow('thay đổi')
       expect(receipts[0]?.status).toBe('success')
     } finally {
       vi.unstubAllGlobals()
@@ -690,6 +705,44 @@ describe('stayea daily inventory against PostgreSQL', () => {
       .from(stayeaBookingsTable)
       .where(eq(stayeaBookingsTable.id, placed!.id))
     expect(closed).toMatchObject({ status: 'completed', paymentStatus: 'paid' })
+  })
+
+  it('shows the booked vehicle cover after archival and ignores stale cancelled approvals', async () => {
+    const listing = await partner.createService(owner, {
+      title: 'Xe điện', serviceType: 'transport', location: 'Phú Quốc', price: 200000, unit: 'ngày',
+      images: ['/api/uploads/evo.png', '/api/uploads/second.png'],
+    })
+    const vehicle = (await fleet.save(owner, listing.id, {
+      plate: 'EV' + id.slice(0, 8), registrationReference: 'QA-EVO', insuranceUntil: date(40), maintenance: false,
+    }))!
+    await fleet.verify(owner, vehicle.id, id, 'QA-EVO', date(40))
+    const placed = (await reserve(listing.id, 4, 5))!
+    const queue = await partner.getAdminOrders({ partnerId: owner, status: 'pending_admin' })
+    const order = queue.find(row => row.bookingId === placed.id)!
+    expect(order.serviceImages[0]).toBe('/api/uploads/evo.png')
+    await expect(partner.adminDeleteService(listing.id)).rejects.toThrow('còn đơn')
+    await db.update(stayeaBookingsTable).set({ status: 'cancelled' }).where(eq(stayeaBookingsTable.id, placed.id))
+    expect((await partner.getAdminOrders({ partnerId: owner, status: 'pending_admin' })).some(o => o.id === order.id)).toBe(false)
+    await expect(partner.adminDeleteService(listing.id)).resolves.toMatchObject({ success: true })
+    const history = await booking.findUserBookings(id, { limit: 100 })
+    expect(history.items.find(row => row.id === placed.id)?.imageUrl).toBe('/api/uploads/evo.png')
+    expect((await booking.findUserBookings(id + '-other', {})).items).toHaveLength(0)
+    await expect(partner.adminRejectOrder(order.id)).resolves.toMatchObject({ status: 'cancelled' })
+    await expect(partner.adminUpdateServiceStatus(listing.id, { status: 'active' })).rejects.toThrow()
+  })
+
+  it('removes hidden accommodation from the public catalog and restores it on approval', async () => {
+    const listing = await partner.createService(owner, {
+      title: 'Nhà thử nghiệm', serviceType: 'stay', location: 'Phú Quốc', price: 400000, unit: 'đêm',
+      images: ['/api/uploads/home.png'],
+    })
+    const catalog = () => db.select().from(stayeaAccommodationsTable).where(eq(stayeaAccommodationsTable.id, listing.id))
+    await partner.adminUpdateServiceStatus(listing.id, { status: 'inactive' })
+    expect(await catalog()).toHaveLength(0)
+    await partner.adminUpdateServiceStatus(listing.id, { status: 'active' })
+    expect((await catalog())[0]?.imageUrl).toBe('/api/uploads/home.png')
+    await partner.adminDeleteService(listing.id)
+    expect(await catalog()).toHaveLength(0)
   })
 
   it('archives a fleet without deleting vehicles, supports retry and safely re-registers a plate', async () => {

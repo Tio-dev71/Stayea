@@ -1,6 +1,6 @@
 "use client"
 
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import { Calendar, Users, Heart, ArrowRight } from "lucide-react"
 import type { UpcomingTrip } from "@/features/landing/data/stayea-mock-data"
 
@@ -72,7 +72,7 @@ export function ProfileUpcomingTrip({
           <div className="flex flex-col md:flex-row gap-4 items-center">
             {/* Left Thumbnail Image */}
             <div className="relative w-full md:w-56 h-36 rounded-xl overflow-hidden shrink-0 bg-slate-100">
-              <Image
+              <ServicePhoto
                 src={trip.imageUrl}
                 alt={trip.title}
                 fill

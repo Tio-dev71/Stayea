@@ -43,7 +43,7 @@ export function AdminCatalogModerationTable() {
 
   const handleUpdateStatus = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!selectedService || !actionType) return
+    if (!selectedService || !actionType || processing) return
 
     setProcessing(true)
     try {
@@ -266,9 +266,30 @@ export function AdminCatalogModerationTable() {
                           }}
                           className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-semibold text-[11px] transition-all"
                         >
-                          Tạm Ẩn
+                          {svc.status === "pending_approval" ? "Từ chối" : "Tạm ẩn"}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={processing}
+                        aria-label={`Xóa dịch vụ ${svc.title}`}
+                        onClick={async () => {
+                          if (!window.confirm(`Gỡ “${svc.title}” khỏi danh sách dịch vụ? Lịch sử đơn và hồ sơ xe vẫn được lưu. Dịch vụ còn đơn đang xử lý sẽ không bị gỡ.`)) return
+                          setProcessing(true)
+                          try {
+                            await stayeaApi.deleteAdminService(svc.id)
+                            toast.success("Đã gỡ dịch vụ.")
+                            await loadServices()
+                          } catch (error) {
+                            toast.error(error instanceof Error ? error.message : "Không thể gỡ dịch vụ.")
+                          } finally {
+                            setProcessing(false)
+                          }
+                        }}
+                        className="rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                      >
+                        Xóa
+                      </button>
                     </td>
                   </tr>
                 ))}

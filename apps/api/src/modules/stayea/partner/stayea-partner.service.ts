@@ -1,3 +1,4 @@
+import { isExpiredHold } from "../payment/booking-transfer.js"
 import { partnerCommission } from "../booking/partner-commission.js"
 import { restoreRedemption } from "../booking/restore-redemption.js"
 import { businessDate, checkSupply, isDailyUnit, fleetCapacity, physicalCapacity, calendarTime, occupiedUnits, lockSupply } from "../booking/service-availability.js"
@@ -821,6 +822,13 @@ export class StayeaPartnerService implements OnModuleInit {
     return updated
   }
 
+  async adminDeleteService(serviceId: string) {
+    const [service] = await this.db.select({ partnerId: partnerServicesTable.partnerId })
+      .from(partnerServicesTable).where(eq(partnerServicesTable.id, serviceId))
+    if (!service) throw new NotFoundException("Không tìm thấy dịch vụ.")
+    return this.deleteService(service.partnerId, serviceId)
+  }
+
   async deleteService(partnerId: string, serviceId: string) {
     if (!partnerId) {
       throw new ForbiddenException("Không xác định được quyền đối tác")
@@ -847,7 +855,11 @@ export class StayeaPartnerService implements OnModuleInit {
       }
 
       const [order] = await tx.select({ id: partnerOrdersTable.id }).from(partnerOrdersTable)
+        .leftJoin(stayeaBookingsTable, eq(stayeaBookingsTable.id, partnerOrdersTable.bookingId))
         .where(and(eq(partnerOrdersTable.serviceId, serviceId),
+          // Legacy cancellations can leave a pending queue row. Never ignore an actual handover.
+          or(isNull(stayeaBookingsTable.id), inArray(stayeaBookingsTable.status, ["pending", "confirmed"]),
+            inArray(partnerOrdersTable.status, ["sent_to_partner", "partner_accepted", "in_progress"])),
           inArray(partnerOrdersTable.status, ["pending_admin", "admin_approved", "sent_to_partner", "partner_accepted", "in_progress"]),
         )).limit(1)
       const details = stayeaBookingsTable.details
@@ -1114,9 +1126,6 @@ export class StayeaPartnerService implements OnModuleInit {
   async getAdminOrders(query?: { status?: string; search?: string; partnerId?: string }) {
     let conditions = []
 
-    if (query?.status) {
-      conditions.push(eq(partnerOrdersTable.status, query.status as any))
-    }
     if (query?.partnerId) {
       conditions.push(eq(partnerOrdersTable.partnerId, query.partnerId))
     }
@@ -1135,6 +1144,9 @@ export class StayeaPartnerService implements OnModuleInit {
     const rows = await this.db
       .select({
         order: partnerOrdersTable,
+        bookingStatus: stayeaBookingsTable.status,
+        paymentStatus: stayeaBookingsTable.paymentStatus,
+        paymentMethod: stayeaBookingsTable.paymentMethod,
         bookingTitle: stayeaBookingsTable.title,
         bookingDestination: stayeaBookingsTable.destination,
         bookingGuestCount: stayeaBookingsTable.guestCount,
@@ -1155,8 +1167,22 @@ export class StayeaPartnerService implements OnModuleInit {
 
     return rows.map((r) => {
       const details = (r.bookingDetails as any) || {}
+      const awaiting = ["pending_admin", "admin_approved"].includes(r.order.status)
+      const ended = r.bookingStatus && ["cancelled", "completed", "refunded"].includes(r.bookingStatus)
+      const expired = r.bookingStatus === "pending" && isExpiredHold({ status: r.bookingStatus, details: r.bookingDetails })
+      const status = awaiting && ended
+        ? (r.bookingStatus === "completed" ? "completed" : "cancelled")
+        : r.order.status
       return {
         ...r.order,
+        status,
+        expired,
+        canPreapprove: status === "pending_admin" && !expired && r.bookingStatus === "pending" &&
+          r.paymentStatus === "unpaid" && r.paymentMethod === "vietqr" && typeof details.metadata?.expiresAt === "string",
+        paymentMethod: r.paymentMethod,
+        paymentStatus: r.paymentStatus,
+        bookingStatus: r.bookingStatus,
+
         customerNote: r.order.customerNote || details?.contactInfo?.note || "",
         propertyName: r.bookingTitle || r.partnerFacilityName || r.serviceDbTitle || r.order.serviceTitle,
         facilityName: r.partnerFacilityName || "",
@@ -1167,7 +1193,7 @@ export class StayeaPartnerService implements OnModuleInit {
         roomAttributes: r.serviceAttributes || null,
         serviceImages: r.serviceImages || [],
       }
-    })
+    }).filter(order => !query?.status || order.status === query.status)
   }
 
   /**
@@ -1191,12 +1217,28 @@ export class StayeaPartnerService implements OnModuleInit {
         )
       }
 
+      const preapprove = dto?.preapprove === true
+      if (preapprove && (!order.bookingId || dto?.reassignPartnerId)) {
+        throw new BadRequestException("Chỉ duyệt trước đơn VietQR đã giữ chỗ.")
+      }
       if (order.bookingId) {
         const [booking] = await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).limit(1).for("update")
         if (!booking || !["pending", "confirmed"].includes(booking.status)) throw new BadRequestException("Đơn đặt đã kết thúc.")
+        if (isExpiredHold(booking)) throw new BadRequestException("Đơn giữ chỗ đã hết hạn.")
+        if (preapprove) {
+          if (booking.status !== "pending" || booking.paymentStatus !== "unpaid" || booking.paymentMethod !== "vietqr" ||
+              typeof booking.details?.metadata?.expiresAt !== "string") {
+            throw new ConflictException("Trạng thái thanh toán đã thay đổi. Vui lòng tải lại đơn.")
+          }
+          // Payment confirmation dispatches admin_approved orders. Never extend the hold or mark it paid here.
+          const [approved] = await tx.update(partnerOrdersTable)
+            .set({ status: "admin_approved", adminNotes: "Đã duyệt trước, chờ thanh toán VietQR." })
+            .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.status, "pending_admin")))
+            .returning()
+          if (!approved) throw new ConflictException("Trạng thái đơn đã thay đổi.")
+          return approved
+        }
         if (booking.paymentStatus !== "paid" && booking.paymentMethod !== "checkin") throw new BadRequestException("Đơn đang chờ thanh toán.")
-        const expiresAt = booking.details?.metadata?.expiresAt
-        if (booking.status === "pending" && typeof expiresAt === "string" && Date.parse(expiresAt) <= Date.now()) throw new BadRequestException("Đơn giữ chỗ đã hết hạn.")
       }
 
       let targetPartnerId = order.partnerId
@@ -1247,43 +1289,45 @@ export class StayeaPartnerService implements OnModuleInit {
   /**
    * Step 2b: Admin cancels or rejects an order
    */
-  async adminRejectOrder(orderId: string, reason?: string) {
+  async adminRejectOrder(orderId: string, reason?: string, expectedStatus?: string) {
     return this.db.transaction(async tx => {
-    const [order] = await tx
-      .select()
-      .from(partnerOrdersTable)
-      .where(eq(partnerOrdersTable.id, orderId))
-      .limit(1)
+      const [order] = await tx
+        .select()
+        .from(partnerOrdersTable)
+        .where(eq(partnerOrdersTable.id, orderId))
+        .limit(1)
 
-    if (!order) {
-      throw new NotFoundException("Đơn hàng không tồn tại")
-    }
+      if (!order) {
+        throw new NotFoundException("Đơn hàng không tồn tại")
+      }
 
-    if (!["pending_admin", "admin_approved", "sent_to_partner"].includes(order.status)) throw new BadRequestException("Đơn đã bắt đầu thực hiện hoặc đã kết thúc.")
-    const [linkedBooking] = order.bookingId ? await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).for("update") : []
-    if (linkedBooking && !["pending", "confirmed"].includes(linkedBooking.status)) throw new BadRequestException("Đơn đặt đã kết thúc.")
-    const [updated] = await tx
-      .update(partnerOrdersTable)
-      .set({
-        status: "cancelled",
-        adminNotes: reason
-          ? `Admin từ chối đơn: ${reason}`
-          : order.adminNotes || "Admin đã từ chối duyệt đơn.",
-      })
-      .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.status, order.status)))
-      .returning()
-    if (!updated) throw new BadRequestException("Trạng thái đơn đã thay đổi.")
+      if (expectedStatus && expectedStatus !== order.status) throw new ConflictException("Trạng thái đơn đã thay đổi. Vui lòng kiểm tra lại.")
+      if (!["pending_admin", "admin_approved", "sent_to_partner"].includes(order.status)) throw new BadRequestException("Đơn đã bắt đầu thực hiện hoặc đã kết thúc.")
+      const [linkedBooking] = order.bookingId ? await tx.select().from(stayeaBookingsTable).where(eq(stayeaBookingsTable.id, order.bookingId)).for("update") : []
+      const alreadyClosed = linkedBooking && ["cancelled", "refunded"].includes(linkedBooking.status)
+      if (linkedBooking?.status === "completed" || (alreadyClosed && order.status === "sent_to_partner")) {
+        throw new BadRequestException("Đơn đặt đã kết thúc.")
+      }
+      const [updated] = await tx
+        .update(partnerOrdersTable)
+        .set({
+          status: "cancelled",
+          adminNotes: reason
+            ? `Admin từ chối đơn: ${reason}`
+            : order.adminNotes || "Admin đã từ chối duyệt đơn.",
+        })
+        .where(and(eq(partnerOrdersTable.id, orderId), eq(partnerOrdersTable.status, order.status)))
+        .returning()
+      if (!updated) throw new BadRequestException("Trạng thái đơn đã thay đổi.")
 
-    if (order.bookingId) {
-      await tx
-        .update(stayeaBookingsTable)
-        .set({ status: "cancelled", updatedAt: new Date() })
-        .where(eq(stayeaBookingsTable.id, order.bookingId))
-
-    }
-
-    if (linkedBooking) await restoreRedemption(tx, linkedBooking)
-    return updated
+      if (linkedBooking && !alreadyClosed) {
+        await tx
+          .update(stayeaBookingsTable)
+          .set({ status: "cancelled", updatedAt: new Date() })
+          .where(eq(stayeaBookingsTable.id, linkedBooking.id))
+        await restoreRedemption(tx, linkedBooking)
+      }
+      return updated
     })
   }
 
@@ -1640,34 +1684,20 @@ export class StayeaPartnerService implements OnModuleInit {
     id: string,
     dto: AdminUpdateServiceStatusDto
   ) {
-    const [existing] = await this.db
-      .select()
-      .from(partnerServicesTable)
-      .where(and(eq(partnerServicesTable.id, id), ne(partnerServicesTable.status, "archived")))
-      .limit(1)
-
-    if (!existing) {
-      throw new NotFoundException(`Dịch vụ với ID "${id}" không tồn tại`)
-    }
-
-    const [updated] = await this.db
-      .update(partnerServicesTable)
-      .set({
-        status: dto.status,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(partnerServicesTable.id, id), ne(partnerServicesTable.status, "archived")))
-      .returning()
-
-    if (!updated) throw new NotFoundException("Dịch vụ đã được gỡ.")
-    if (updated.status === "active") {
-      const [partner] = await this.db
-        .select()
-        .from(partnerProfilesTable)
-        .where(eq(partnerProfilesTable.id, updated.partnerId))
-        .limit(1)
-      await this.syncServiceToCatalog(updated, partner?.businessName)
-    }
+    const updated = await this.db.transaction(async tx => {
+      await lockSupply(tx, id)
+      const [service] = await tx.update(partnerServicesTable)
+        .set({ status: dto.status, updatedAt: new Date() })
+        .where(and(eq(partnerServicesTable.id, id), ne(partnerServicesTable.status, "archived")))
+        .returning()
+      if (!service) throw new NotFoundException("Dịch vụ không tồn tại hoặc đã được gỡ.")
+      const partner = await this.getProfileById(service.partnerId, tx)
+      if (dto.status === "active" && partner.status !== "approved") {
+        throw new ConflictException("Cần duyệt hồ sơ đối tác trước khi mở bán.")
+      }
+      await this.writeCatalog(tx, service, partner.businessName)
+      return service
+    })
 
     if (updated) {
       this.eventEmitter?.emit("stayea.service.updated", {

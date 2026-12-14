@@ -1,6 +1,6 @@
 "use client"
 
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import { Clock, Calendar, MapPin, ArrowRight } from "lucide-react"
 import type { PastTrip } from "@/features/landing/data/stayea-mock-data"
 
@@ -61,7 +61,7 @@ export function ProfilePastTrips({
             >
               {/* Card Thumbnail */}
               <div className="relative w-full h-40 rounded-xl overflow-hidden bg-slate-100">
-                <Image
+                <ServicePhoto
                   src={trip.imageUrl}
                   alt={trip.title}
                   fill

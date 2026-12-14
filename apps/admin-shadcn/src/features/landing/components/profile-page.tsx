@@ -127,7 +127,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             dates: upcoming.dates || (start && end ? `${new Date(start).toLocaleDateString("vi-VN")} - ${new Date(end).toLocaleDateString("vi-VN")}` : "Kỳ nghỉ sắp tới"),
             guests: `${upcoming.guestCount || 2} người`,
             tripType: upcoming.details?.packageName || upcoming.details?.roomType || "Nghỉ dưỡng & Trải nghiệm",
-            imageUrl: upcoming.details?.imageUrl || "/profile/phu-quoc-upcoming.jpg",
+            imageUrl: upcoming.imageUrl || upcoming.details?.imageUrl || "",
             bookingCode: upcoming.bookingCode || upcoming.id,
           })
         } else {
@@ -145,7 +145,7 @@ export function ProfilePage({ onNavigate }: ProfilePageProps) {
             title: b.title || "Kỳ nghỉ Phú Quốc",
             dates: b.dates || (start && end ? `${new Date(start).toLocaleDateString("vi-VN")} - ${new Date(end).toLocaleDateString("vi-VN")}` : "Đã hoàn thành"),
             location: b.destination || b.details?.location || "Phú Quốc",
-            imageUrl: b.details?.imageUrl || "/profile/sunset-sanato.jpg",
+            imageUrl: b.imageUrl || b.details?.imageUrl || "",
           }
         })
         setPastTrips(past)

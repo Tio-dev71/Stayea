@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger"
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsInt,
   Max,
@@ -355,6 +356,11 @@ export class PartnerOrderRespondDto {
 }
 
 export class AdminApproveOrderDto {
+  @ApiPropertyOptional({ description: "Duyệt trước đơn VietQR, chưa điều phối" })
+  @IsOptional()
+  @IsBoolean()
+  preapprove?: boolean
+
   @ApiPropertyOptional({ example: "Đã duyệt thông tin khách, chuyển đơn tới đối tác" })
   @IsString()
   @IsOptional()

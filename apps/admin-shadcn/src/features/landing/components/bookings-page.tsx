@@ -96,6 +96,10 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
             else if (bst === "cancelled" || bst === "đã hủy") statusLabel = "Đã hủy"
             else if (bst === "active" || bst === "đang lưu trú") statusLabel = "Đang lưu trú"
 
+            if (bst === "pending" && b.paymentStatus === "unpaid" && b.paymentMethod === "vietqr") {
+              statusLabel = "Chờ thanh toán"
+            }
+            const rental = cat === "transport" && (b.details?.serviceId || b.details?.stayId || b.details?.metadata?.catalogItemId)
             return {
               id: b.id,
               code: b.bookingCode || b.id,
@@ -105,13 +109,13 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
               title: b.title || "Dịch vụ tuyển chọn STAYEA",
               dates: b.dates || dateStr,
               location: b.destination || b.details?.location || "Phú Quốc, Kiên Giang",
-              guests: `${b.guestCount || 2} khách`,
-              detailInfo: b.details?.packageName || b.details?.roomType || b.details?.roomName || "Gói tiêu chuẩn tuyển chọn",
-              detailIcon: cat === "experience" ? "sparkles" : (cat === "transport" || cat === "flight") ? "plane" : "bed",
+              guests: rental ? `${b.quantity || 1} xe` : `${b.guestCount || 1} khách`,
+              detailInfo: rental ? "Thuê xe" : b.details?.packageName || b.details?.roomType || b.details?.roomName || "Gói tiêu chuẩn tuyển chọn",
+              detailIcon: cat === "transport" ? "car" : cat === "experience" ? "sparkles" : cat === "flight" ? "plane" : "bed",
               price: `${Number(b.finalAmount || b.totalAmount || 0).toLocaleString("vi-VN")}đ`,
               priceNum: Number(b.finalAmount || b.totalAmount || 0),
-              imageUrl: b.details?.imageUrl || "/bookings/premier-residences.jpg",
-              primaryActionLabel: "Quản lý đặt phòng",
+              imageUrl: b.imageUrl || b.details?.imageUrl || "",
+              primaryActionLabel: cat === "stay" ? "Quản lý đặt phòng" : "Quản lý đơn",
               secondaryActionLabel: "Liên hệ hỗ trợ",
             }
           })
@@ -206,7 +210,7 @@ export function BookingsPage({ onNavigate }: BookingsPageProps) {
       setRatingModalItem(item)
       setRatingScore(5)
       setRatingComment("")
-    } else if (action === "Quản lý đặt phòng") {
+    } else if (action === "Quản lý đặt phòng" || action === "Quản lý đơn") {
       setSelectedBookingDetail(item)
     } else if (action === "Liên hệ hỗ trợ") {
       setIsSupportModalOpen(true)

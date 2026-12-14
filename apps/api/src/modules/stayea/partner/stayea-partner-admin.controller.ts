@@ -3,6 +3,7 @@ import { StayeaFleetService } from "./stayea-fleet.service.js"
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -105,9 +106,10 @@ export class StayeaPartnerAdminController {
   @ApiOperation({ summary: "Admin cancels or rejects an order" })
   async rejectOrder(
     @Param("id") orderId: string,
-    @Body("reason") reason?: string
+    @Body("reason") reason?: string,
+    @Body("expectedStatus") expectedStatus?: string
   ) {
-    return this.partnerService.adminRejectOrder(orderId, reason)
+    return this.partnerService.adminRejectOrder(orderId, reason, expectedStatus)
   }
 
   @Patch("orders/:id/complete")
@@ -127,6 +129,13 @@ export class StayeaPartnerAdminController {
     @Query("search") search?: string
   ) {
     return this.partnerService.adminGetAllServices({ status, partnerId, type, search })
+  }
+
+  @Delete("catalog/services/:id")
+  @UseEnvelope()
+  @ApiOperation({ summary: "Archive a service without losing orders or vehicle records" })
+  async deleteService(@Param("id") id: string) {
+    return this.partnerService.adminDeleteService(id)
   }
 
   @Patch("catalog/services/:id/status")

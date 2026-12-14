@@ -1299,30 +1299,24 @@ class StayeaApiService {
    * Admin: Get partner orders approval queue
    */
   async getAdminOrdersQueue(params?: { status?: string; search?: string }): Promise<any[]> {
-    try {
-      const searchParams = new URLSearchParams()
-      if (params?.status) searchParams.set("status", params.status)
-      if (params?.search) searchParams.set("search", params.search)
-      const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/queue?${searchParams.toString()}`)
-      if (res.ok) {
-        const json = await res.json()
-        const data = json.data || json
-        return Array.isArray(data) ? data : data.items || []
-      }
-    } catch {
-      // ignore
-    }
-    return []
+    const searchParams = new URLSearchParams()
+    if (params?.status) searchParams.set("status", params.status)
+    if (params?.search) searchParams.set("search", params.search)
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/queue?${searchParams.toString()}`)
+    if (!res.ok) throw new Error("Không tải được dữ liệu quản trị.")
+    const json = await res.json()
+    const data = json.data || json
+    return Array.isArray(data) ? data : data.items || []
   }
 
   /**
    * Admin: Approve order and dispatch to partner
    */
-  async adminApproveOrder(orderId: string, adminNotes?: string, reassignPartnerId?: string): Promise<any> {
+  async adminApproveOrder(orderId: string, adminNotes?: string, reassignPartnerId?: string, preapprove = false): Promise<any> {
     const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/${orderId}/approve`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ adminNotes, reassignPartnerId }),
+      body: JSON.stringify({ adminNotes, reassignPartnerId, preapprove }),
     })
     const json = await res.json().catch(() => ({}))
     if (!res.ok) {
@@ -1334,11 +1328,11 @@ class StayeaApiService {
   /**
    * Admin: Reject or cancel an order
    */
-  async adminRejectOrder(orderId: string, reason?: string): Promise<boolean> {
+  async adminRejectOrder(orderId: string, reason?: string, expectedStatus?: string): Promise<boolean> {
     const res = await this.fetchWithAuth(`/api/stayea/admin/partners/orders/${orderId}/reject`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify({ reason, expectedStatus }),
     })
     if (!res.ok) {
       const json = await res.json().catch(() => ({}))
@@ -2110,30 +2104,32 @@ class StayeaApiService {
     type?: string
     search?: string
   }): Promise<any[]> {
-    try {
-      const sp = new URLSearchParams()
-      if (params?.status) sp.set("status", params.status)
-      if (params?.partnerId) sp.set("partnerId", params.partnerId)
-      if (params?.type) sp.set("type", params.type)
-      if (params?.search) sp.set("search", params.search)
-      sp.set("_t", Date.now().toString())
-      const qs = sp.toString() ? `?${sp.toString()}` : ""
+    const sp = new URLSearchParams()
+    if (params?.status) sp.set("status", params.status)
+    if (params?.partnerId) sp.set("partnerId", params.partnerId)
+    if (params?.type) sp.set("type", params.type)
+    if (params?.search) sp.set("search", params.search)
+    sp.set("_t", Date.now().toString())
+    const qs = sp.toString() ? `?${sp.toString()}` : ""
 
-      const res = await this.fetchWithAuth(`/api/stayea/admin/partners/catalog/services${qs}`)
-      if (res.ok) {
-        const json = await res.json()
-        const data = json.data || json
-        return Array.isArray(data) ? data : data.items || []
-      }
-    } catch {
-      // ignore
-    }
-    return []
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/catalog/services${qs}`)
+    if (!res.ok) throw new Error("Không tải được dữ liệu quản trị.")
+    const json = await res.json()
+    const data = json.data || json
+    return Array.isArray(data) ? data : data.items || []
   }
 
   /**
    * Catalog Moderation: Admin approve / suspend service listing
    */
+  async deleteAdminService(id: string) {
+    const res = await this.fetchWithAuth(`/api/stayea/admin/partners/catalog/services/${encodeURIComponent(id)}`, { method: "DELETE" })
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}))
+      throw new Error(json.detail || json.message || "Không thể gỡ dịch vụ.")
+    }
+  }
+
   async updateAdminServiceStatus(
     id: string,
     status: "active" | "inactive" | "pending_approval",
@@ -2146,7 +2142,7 @@ class StayeaApiService {
     })
     const json = await res.json()
     if (!res.ok) {
-      throw new Error(json.message || "Không thể cập nhật trạng thái dịch vụ")
+      throw new Error(json.detail || json.message || "Không thể cập nhật trạng thái dịch vụ")
     }
     return json.data || json
   }

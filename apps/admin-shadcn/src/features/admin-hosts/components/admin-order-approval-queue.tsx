@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import {
   AlertTriangle,
   Bot,
@@ -16,131 +16,89 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { stayeaApi } from "@/lib/stayea-api-service"
+import { ServicePhoto } from "@/components/service-photos"
 import type { PartnerOrderData } from "@/features/partner-portal/types"
 
+type QueueOrder = PartnerOrderData & {
+  bookingId?: string | null
+  bookingStatus?: string | null
+  paymentStatus?: string
+  paymentMethod?: string
+  expired?: boolean
+  canPreapprove?: boolean
+}
+
 interface AdminOrderApprovalQueueProps {
+  revision?: number
+  onCountChange?: (count: number) => void
   onNavigatePartnerHub?: () => void
 }
 
 export function AdminOrderApprovalQueue({
-  onNavigatePartnerHub,
+  onNavigatePartnerHub, revision, onCountChange,
 }: AdminOrderApprovalQueueProps) {
-  const [orders, setOrders] = useState<PartnerOrderData[]>([])
+  const [orders, setOrders] = useState<QueueOrder[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [loadError, setLoadError] = useState(false)
+  const [processing, setProcessing] = useState(false)
+  const latest = useRef(0)
   const [filterStatus, setFilterStatus] = useState<
-    "all" | "pending_admin" | "sent_to_partner" | "partner_accepted" | "completed"
+    "all" | "pending_admin" | "admin_approved" | "sent_to_partner" | "partner_accepted" | "completed"
   >("pending_admin")
 
-  const fetchLiveOrders = async () => {
+  const fetchLiveOrders = useCallback(async () => {
+    const request = ++latest.current
     setIsLoading(true)
     try {
       const liveOrders = await stayeaApi.getAdminOrdersQueue()
-      if (liveOrders && liveOrders.length > 0) {
-        const liveMapped: PartnerOrderData[] = liveOrders.map((o: any) => ({
-          id: o.id,
-          orderCode: o.orderCode,
-          partnerId: o.partnerId,
-          serviceId: o.serviceId,
-          bookingId: o.bookingId,
-          customerName: o.customerName,
-          customerPhone: o.customerPhone,
-          customerEmail: o.customerEmail,
-          serviceTitle: o.serviceTitle,
-          serviceType: o.serviceType,
-          startDate: o.startDate,
-          endDate: o.endDate,
-          quantity: o.quantity || 1,
-          unitPrice: o.unitPrice,
-          totalAmount: o.totalAmount,
-          commissionAmount: o.commissionAmount || "0",
-          partnerPayoutAmount: o.partnerPayoutAmount || String(Number(o.totalAmount || 0) * 0.9),
-          status: o.status,
-          adminNotes: o.adminNotes,
-          source: o.source,
-          createdAt: o.createdAt,
-        }))
-        setOrders(liveMapped)
-      } else {
-        setOrders([])
-      }
+      if (request !== latest.current) return
+      setOrders(liveOrders)
+      setLoadError(false)
+      onCountChange?.(liveOrders.filter(o => o.status === "pending_admin" && !o.expired).length)
     } catch {
-      setOrders([])
+      if (request === latest.current) setLoadError(true)
     } finally {
-      setIsLoading(false)
+      if (request === latest.current) setIsLoading(false)
     }
-  }
+  }, [onCountChange])
 
   useEffect(() => {
-    fetchLiveOrders()
-  }, [])
+    void fetchLiveOrders()
+    return () => { latest.current++ }
+  }, [fetchLiveOrders, revision])
 
-  const pendingAdminCount = orders.filter((o) => o.status === "pending_admin").length
+  const pendingAdminCount = orders.filter(o => o.status === "pending_admin" && !o.expired).length
 
-  const handleApproveAndDispatch = async (orderId: string) => {
-    try {
-      await stayeaApi.adminApproveOrder(
-        orderId,
-        "Admin đã kiểm tra cọc và duyệt điều phối đơn tới đối tác."
-      )
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === orderId
-            ? {
-                ...o,
-                status: "sent_to_partner",
-                adminNotes:
-                  o.adminNotes ||
-                  "Admin đã kiểm tra thông tin cọc và duyệt điều phối đơn tới đối tác.",
-              }
-            : o
-        )
-      )
-      toast.success("Đã phê duyệt & điều phối đơn thành công!", {
-        description: "Đơn hàng đã được chuyển sang Cổng Đối tác để nhà xe/chủ homestay bấm xác nhận đón khách.",
-      })
-    } catch (err: any) {
-      toast.error("Phê duyệt đơn thất bại", {
-        description: err?.message || "Vui lòng kiểm tra quyền quản trị hoặc thử lại sau.",
-      })
-    }
-  }
-
-  const handleRejectOrder = async (orderId: string) => {
-    const reason =
-      typeof window !== "undefined"
-        ? window.prompt(
-            "Nhập lý do từ chối / hủy đơn hàng này:",
-            "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
-          )
-        : "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
+  async function handleDecision(order: QueueOrder, reject: boolean) {
+    if (processing) return
+    const reason = reject ? window.prompt("Nhập lý do từ chối đơn hàng") : ""
     if (reason === null) return
+    if (reject && !reason.trim()) {
+      toast.error("Vui lòng nhập lý do từ chối.")
+      return
+    }
+    setProcessing(true)
     try {
-      await stayeaApi.adminRejectOrder(
-        orderId,
-        reason.trim() || "Không đủ điều kiện / Trùng lịch hoặc khách hủy"
-      )
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === orderId
-            ? {
-                ...o,
-                status: "cancelled",
-                adminNotes: "Admin đã từ chối duyệt đơn do không đủ điều kiện.",
-              }
-            : o
-        )
-      )
-      toast.error("Đã hủy đơn hàng và lưu trạng thái vào hệ thống.")
-    } catch (err: any) {
-      toast.error("Từ chối đơn thất bại", {
-        description: err?.message || "Vui lòng thử lại sau.",
-      })
+      if (reject) {
+        await stayeaApi.adminRejectOrder(order.id, reason.trim(), order.status)
+        toast.success("Đã từ chối đơn và lưu lý do.")
+      } else {
+        const result = await stayeaApi.adminApproveOrder(order.id, undefined, undefined, order.canPreapprove)
+        toast.success(result.status === "admin_approved"
+          ? "Đã duyệt trước. Đơn sẽ chuyển cho đối tác khi nhận đủ tiền."
+          : "Đã duyệt và chuyển đơn tới đối tác.")
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể xử lý đơn hàng.")
+    } finally {
+      await fetchLiveOrders()
+      setProcessing(false)
     }
   }
 
   const filtered = orders.filter((o) => {
     if (filterStatus === "all") return true
-    if (filterStatus === "pending_admin") return o.status === "pending_admin"
+    if (filterStatus === "pending_admin" || filterStatus === "admin_approved") return o.status === filterStatus && !o.expired
     if (filterStatus === "sent_to_partner") return o.status === "sent_to_partner"
     if (filterStatus === "partner_accepted")
       return o.status === "partner_accepted" || o.status === "in_progress"
@@ -162,7 +120,7 @@ export function AdminOrderApprovalQueue({
               Hàng Đợi Duyệt Đơn (AI Agent / Khách &rarr; Admin &rarr; Partner)
             </h2>
             <p className="text-xs text-slate-300 mt-1 max-w-2xl leading-relaxed">
-              Mọi đơn hàng do <strong>AI Agent</strong> tư vấn tự động hoặc khách đặt sẽ được tập hợp tại đây ở trạng thái <em>Chờ duyệt</em>. Admin kiểm tra tính hợp lệ trước khi bấm &quot;Duyệt &amp; Điều phối tới Đối tác&quot;.
+              Đơn VietQR có thể duyệt trước trong thời gian giữ chỗ. Hệ thống chỉ chuyển đơn này cho đối tác khi nhận đủ tiền.
             </p>
           </div>
 
@@ -213,6 +171,13 @@ export function AdminOrderApprovalQueue({
           </button>
 
           <button
+            onClick={() => setFilterStatus("admin_approved")}
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold ${filterStatus === "admin_approved" ? "bg-teal-800 text-white" : "bg-slate-100 text-slate-600"}`}
+          >
+            Đã duyệt, chờ thanh toán ({orders.filter(o => o.status === "admin_approved" && !o.expired).length})
+          </button>
+
+          <button
             onClick={() => setFilterStatus("sent_to_partner")}
             className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all ${
               filterStatus === "sent_to_partner"
@@ -260,7 +225,9 @@ export function AdminOrderApprovalQueue({
 
       {/* Orders List */}
       <div className="space-y-4">
-        {filtered.length === 0 ? (
+        {loadError ? (
+          <p role="alert" className="text-sm text-rose-700">Không tải được hàng đợi. Hãy bấm Làm mới để thử lại.</p>
+        ) : filtered.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-12 text-center">
             <Bot className="w-10 h-10 text-slate-300 mx-auto mb-3" />
             <p className="text-sm font-semibold text-slate-700">Chưa có đơn hàng nào trong hàng đợi duyệt</p>
@@ -270,7 +237,9 @@ export function AdminOrderApprovalQueue({
           </div>
         ) : (
           filtered.map((order) => {
-          const isPendingAdmin = order.status === "pending_admin"
+          const isPendingAdmin = order.status === "pending_admin" && !order.expired
+          const preapproved = order.status === "admin_approved" && !order.expired
+          const canDispatch = !order.bookingId || order.paymentStatus === "paid" || order.paymentMethod === "checkin"
 
           return (
             <div
@@ -302,7 +271,11 @@ export function AdminOrderApprovalQueue({
                     </span>
                   )}
 
-                  {isPendingAdmin ? (
+                  {order.expired ? (
+                    <span className="text-xs text-rose-700">Hết hạn giữ chỗ</span>
+                  ) : preapproved ? (
+                    <span className="text-xs font-semibold text-teal-800">Đã duyệt, chờ thanh toán</span>
+                  ) : isPendingAdmin ? (
                     <span className="px-2.5 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-xs font-bold flex items-center gap-1">
                       <Clock className="w-3.5 h-3.5" />
                       <span>Chờ Admin Thẩm Định</span>
@@ -352,6 +325,11 @@ export function AdminOrderApprovalQueue({
                   <div className="font-semibold text-slate-400 uppercase tracking-wider text-[11px]">
                     Dịch vụ yêu cầu
                   </div>
+                  {order.serviceImages?.[0] && (
+                    <div className="relative float-left mr-3 mt-1 h-16 w-20 overflow-hidden rounded-lg bg-slate-50">
+                      <ServicePhoto src={order.serviceImages[0]} alt={order.serviceTitle} fill sizes="80px" className="object-contain" />
+                    </div>
+                  )}
                   <div className="font-bold text-slate-900 text-sm mt-1">
                     {order.serviceTitle}
                   </div>
@@ -400,31 +378,35 @@ export function AdminOrderApprovalQueue({
               </div>
 
               {/* Action Bar for Pending Admin */}
-              {isPendingAdmin && (
+              {(isPendingAdmin || preapproved) && (
                 <div className="mt-5 pt-4 border-t border-amber-200 flex items-center justify-between flex-wrap gap-3 bg-amber-50/50 -mx-5 -mb-5 p-4 rounded-b-2xl">
                   <div className="text-xs text-amber-800 flex items-center gap-1.5">
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                     <span>
-                      Đơn chờ Admin duyệt để gửi cho Đối tác (Nhà xe / Homestay).
+                      {order.canPreapprove || preapproved
+                        ? "Chờ thanh toán VietQR. Duyệt trước không gia hạn giữ chỗ và chưa gửi đơn cho đối tác."
+                        : canDispatch ? "Có thể duyệt và chuyển đơn tới đối tác." : "Chưa đủ điều kiện thanh toán để điều phối."}
                     </span>
                   </div>
 
                   <div className="flex items-center gap-2">
                     <button
-                      onClick={() => handleRejectOrder(order.id)}
+                      disabled={processing || isLoading}
+                      onClick={() => handleDecision(order, true)}
                       className="px-3 py-1.5 rounded-xl border border-rose-300 text-rose-700 bg-white hover:bg-rose-50 text-xs font-semibold transition-colors flex items-center gap-1"
                     >
                       <XCircle className="w-3.5 h-3.5" />
                       <span>Từ chối</span>
                     </button>
 
-                    <button
-                      onClick={() => handleApproveAndDispatch(order.id)}
+                    {isPendingAdmin && (canDispatch || order.canPreapprove) && <button
+                      disabled={processing || isLoading}
+                      onClick={() => handleDecision(order, false)}
                       className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-md transition-all flex items-center gap-1.5"
                     >
                       <Send className="w-3.5 h-3.5" />
-                      <span>Duyệt &amp; Điều Phối Tới Đối Tác</span>
-                    </button>
+                      <span>{order.canPreapprove ? "Duyệt trước" : "Duyệt & Điều phối tới đối tác"}</span>
+                    </button>}
                   </div>
                 </div>
               )}

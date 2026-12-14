@@ -1,8 +1,9 @@
 "use client"
 
-import Image from "next/image"
+import { ServicePhoto } from "@/components/service-photos"
 import {
   Calendar,
+  Car,
   MapPin,
   Users,
   Bed,
@@ -26,6 +27,8 @@ function renderDetailIcon(iconType: string, className: string) {
       return <Bed className={className} />
     case "sparkles":
       return <Sparkles className={className} />
+    case "car":
+      return <Car className={className} />
     case "plane":
       return <Plane className={className} />
     case "ticket":
@@ -49,12 +52,12 @@ export function BookingCard({
       <div className="flex flex-col md:flex-row gap-4 sm:gap-5 items-stretch md:items-center">
         {/* 1. Left Thumbnail Image */}
         <div className="relative w-full md:w-52 h-44 md:h-36 rounded-xl overflow-hidden bg-slate-100 shrink-0">
-          <Image
+          <ServicePhoto
             src={item.imageUrl}
             alt={item.title}
             fill
             unoptimized
-            className="object-cover transition-transform duration-500 hover:scale-105"
+            className={item.detailIcon === "car" ? "object-contain" : "object-cover transition-transform duration-500 hover:scale-105"}
           />
         </div>
 
@@ -66,7 +69,7 @@ export function BookingCard({
               className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                 item.statusLabel === "Đã xác nhận"
                   ? "bg-emerald-50 text-emerald-700 border border-emerald-200/60"
-                  : item.statusLabel === "Chờ xác nhận"
+                  : item.statusLabel.startsWith("Chờ ")
                   ? "bg-amber-50 text-amber-700 border border-amber-200/60"
                   : item.statusLabel === "Đã hoàn tất"
                   ? "bg-teal-50 text-teal-700 border border-teal-200/60"
@@ -81,7 +84,7 @@ export function BookingCard({
                 className={`w-1.5 h-1.5 rounded-full ${
                   item.statusLabel === "Đã xác nhận"
                     ? "bg-emerald-500"
-                    : item.statusLabel === "Chờ xác nhận"
+                    : item.statusLabel.startsWith("Chờ ")
                     ? "bg-amber-500 animate-pulse"
                     : item.statusLabel === "Đã hoàn tất"
                     ? "bg-teal-500"

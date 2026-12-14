@@ -2085,7 +2085,7 @@ export interface ServiceBookingItem {
   readonly route?: string
   readonly guests?: string
   readonly detailInfo: string
-  readonly detailIcon: "bed" | "sparkles" | "plane" | "ticket" | "utensils"
+  readonly detailIcon: "car" | "bed" | "sparkles" | "plane" | "ticket" | "utensils"
   readonly price: string
   readonly priceNum: number
   readonly imageUrl: string

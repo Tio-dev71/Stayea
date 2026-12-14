@@ -4,9 +4,9 @@ import { useEffect, useState } from "react"
 import type { BookingResult } from "@/lib/stayea-api-service"
 import { hotline, phoneHref } from "@/lib/stayea-contact"
 
-type Props = Pick<BookingResult, "transfer" | "totalAmount" | "bookingCode" | "expiresAt">
+type Props = Pick<BookingResult, "transfer" | "totalAmount" | "bookingCode" | "expiresAt"> & { flightQuote?: boolean }
 
-export function BookingTransferPanel({ transfer, totalAmount, bookingCode, expiresAt }: Props) {
+export function BookingTransferPanel({ transfer, totalAmount, bookingCode, expiresAt, flightQuote }: Props) {
   const deadline = expiresAt ? Date.parse(expiresAt) : undefined
   const [now, setNow] = useState(Date.now)
   const [failedImage, setFailedImage] = useState("")
@@ -32,7 +32,7 @@ export function BookingTransferPanel({ transfer, totalAmount, bookingCode, expir
       !Number.isSafeInteger(totalAmount) || totalAmount < 1) {
     return (
       <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
-        {expired ? "Đã hết thời gian giữ chỗ." : "Chưa xác minh được thông tin thanh toán."} Vui lòng
+        {expired ? (flightQuote ? "Báo giá vé đã hết hạn." : "Đã hết thời gian giữ chỗ.") : "Chưa xác minh được thông tin thanh toán."} Vui lòng
         dừng chuyển khoản và gọi <a className="font-bold underline" href={phoneHref}>{hotline}</a> để kiểm tra đơn.
       </p>
     )
@@ -42,7 +42,7 @@ export function BookingTransferPanel({ transfer, totalAmount, bookingCode, expir
     <section aria-label="Chuyển khoản VietQR" className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3 text-center text-xs text-emerald-950">
       <div className="flex flex-wrap items-center justify-between gap-1 font-semibold">
         <span>Chuyển khoản VietQR</span>
-        {deadline && <span>Giữ chỗ đến {new Date(deadline).toLocaleTimeString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" })} (giờ Việt Nam)</span>}
+        {deadline && <span>{flightQuote ? "Thanh toán trước" : "Giữ chỗ đến"} {new Date(deadline).toLocaleString("vi-VN", { ...(flightQuote ? { day: "2-digit", month: "2-digit" } as const : {}), timeZone: "Asia/Ho_Chi_Minh", hour: "2-digit", minute: "2-digit" })} (giờ Việt Nam)</span>}
       </div>
       {transfer.qrCodeUrl && failedImage !== transfer.qrCodeUrl ? (
         <img src={transfer.qrCodeUrl} alt="VietQR thanh toán đặt chỗ STAYEA" referrerPolicy="no-referrer"

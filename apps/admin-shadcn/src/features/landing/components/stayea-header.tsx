@@ -313,7 +313,7 @@ export function StayeaHeader({
             className="w-9.5 h-9.5 rounded-lg object-contain shrink-0 group-hover:scale-105 transition-transform"
             priority
           />
-          <div className="flex flex-col items-start">
+          <div className="hidden min-[370px]:flex flex-col items-start">
             <span className="font-brand text-xl sm:text-2xl font-bold tracking-[0.2em] text-[#0c3b40] group-hover:text-[#072528] transition-colors">
               STAYEA
             </span>
@@ -324,14 +324,14 @@ export function StayeaHeader({
         </Link>
 
         {/* Desktop Navigation Links */}
-        <nav className="hidden lg:flex items-center gap-1 text-[12px] text-slate-700 whitespace-nowrap">
+        <nav className="hidden min-[1360px]:flex items-center gap-0 min-[1440px]:gap-1 text-[12px] text-slate-700 whitespace-nowrap">
           {NAV_ITEMS.map((item) => {
             const isOpen = activeDropdown === item.label
             const isActive = activeItem === item.label
 
             // Constant dimensions across all states to guarantee 0px layout shift
             const baseBtnClasses =
-              "h-8 px-2.5 flex items-center justify-center rounded-lg border text-[12px] font-medium transition-colors select-none shrink-0"
+              "h-8 px-1.5 min-[1440px]:px-2 flex items-center justify-center rounded-lg border text-[12px] font-medium transition-colors select-none shrink-0"
 
             const stateClasses = isActive
               ? "bg-slate-100 text-slate-900 border-slate-300"
@@ -516,7 +516,7 @@ export function StayeaHeader({
                       className="object-cover"
                     />
                   </div>
-                  <span className="text-xs font-semibold text-slate-800 hidden md:inline-block">
+                  <span className="max-w-24 truncate text-xs font-semibold text-slate-800 hidden md:inline-block">
                     {currentUser.name}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
@@ -691,7 +691,7 @@ export function StayeaHeader({
           <button
             type="button"
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-1.5 rounded-md text-slate-700 hover:bg-slate-100 transition-colors"
+            className="min-[1360px]:hidden p-1.5 rounded-md text-slate-700 hover:bg-slate-100 transition-colors"
             aria-label="Toggle navigation menu"
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
@@ -704,14 +704,14 @@ export function StayeaHeader({
         <>
           {/* Subtle Dim Backdrop for luxury depth */}
           <div
-            className="hidden lg:block fixed inset-0 top-[70px] bg-black/25 backdrop-blur-[1.5px] z-40 pointer-events-none animate-in fade-in-0 duration-150"
+            className="hidden min-[1360px]:block fixed inset-0 top-[70px] bg-black/25 backdrop-blur-[1.5px] z-40 pointer-events-none animate-in fade-in-0 duration-150"
             aria-hidden="true"
           />
 
           <div
             onMouseEnter={handleCancelClose}
             onMouseLeave={handleHeaderLeave}
-            className="hidden lg:block absolute top-full left-0 right-0 z-50 pointer-events-auto px-4 sm:px-6 lg:px-8 pt-3 pb-6"
+            className="hidden min-[1360px]:block absolute top-full left-0 right-0 z-50 pointer-events-auto px-4 sm:px-6 lg:px-8 pt-3 pb-6"
           >
             <div className="max-w-[1440px] mx-auto animate-in fade-in-0 zoom-in-95 duration-150">
               {activeDropdown === "Ưu đãi" && <DealsMegaMenu onClose={() => setActiveDropdown(null)} onNavigate={onNavigate} />}
@@ -729,7 +729,7 @@ export function StayeaHeader({
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-slate-100 bg-white px-4 py-6 shadow-xl animate-in slide-in-from-top-2">
+        <div className="min-[1360px]:hidden max-h-[calc(100dvh-70px)] overflow-y-auto border-t border-slate-100 bg-white px-4 py-6 shadow-xl animate-in slide-in-from-top-2">
           <div className="flex flex-col gap-1.5">
             {NAV_ITEMS.map((item) => (
               <button
@@ -748,6 +748,13 @@ export function StayeaHeader({
                 {item.label}
               </button>
             ))}
+            <Link
+              href="/flight-booking"
+              onClick={() => setMobileMenuOpen(false)}
+              className="px-3 py-2 text-sm font-semibold text-[#0c3b40] hover:bg-slate-50"
+            >
+              Vé máy bay
+            </Link>
             <button
               type="button"
               onClick={() => {

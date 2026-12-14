@@ -1,3 +1,4 @@
+import { flightStatus, phoneDigits } from "./flight-request.service.js"
 import { restoreRedemption } from "./restore-redemption.js"
 import { createHash } from "node:crypto"
 import { partnerCommission } from "./partner-commission.js"
@@ -17,7 +18,6 @@ import {
   stayeaClubProfilesTable,
   stayeaClubPointsTransactionsTable,
   stayeaExperiencesTable,
-  stayeaFlightsTable,
   stayeaPackagesTable,
   stayeaPromotionsTable,
   stayeaUserVouchersTable,
@@ -170,19 +170,7 @@ export class StayeaBookingService {
         }
         verifiedTotal = Number(pkg.price) * guestCount
       } else if (dto.bookingType === "flight") {
-        const flightId = dto.details?.flightId
-        if (!flightId) {
-          throw new BadRequestException("Vui lòng chọn chuyến bay từ danh mục.")
-        }
-        const [flight] = await tx
-          .select()
-          .from(stayeaFlightsTable)
-          .where(eq(stayeaFlightsTable.id, flightId))
-          .limit(1)
-        if (!flight) {
-          throw new NotFoundException("Không tìm thấy chuyến bay trong hệ thống.")
-        }
-        verifiedTotal = Number(flight.price) * guestCount
+        throw new BadRequestException("Vui lòng gửi yêu cầu báo giá vé máy bay qua phòng vé.")
       } else if (dto.bookingType === "transport") {
         const tq = dto.details?.transportQuote
         if (!supply && !tq) throw new BadRequestException("Vui lòng chọn xe hoặc tuyến đưa đón.")
@@ -677,8 +665,11 @@ export class StayeaBookingService {
   /**
    * Find all bookings for Admin Management with pagination, search, status filter
    */
-  async findAllBookingsForAdmin(query: BookingQueryDto & { search?: string }) {
+  async findAllBookingsForAdmin(query: BookingQueryDto & { search?: string; excludeFlightDesk?: string }) {
     const conditions = []
+    if (query.excludeFlightDesk === "true") {
+      conditions.push(sql`(${stayeaBookingsTable.bookingType} <> 'flight' OR ${stayeaBookingsTable.details}->'metadata'->'flight' IS NULL)`)
+    }
 
     if (query.status && query.status !== "all") {
       conditions.push(eq(stayeaBookingsTable.status, query.status as any))
@@ -797,6 +788,7 @@ export class StayeaBookingService {
       })
     }
 
+    if (booking.bookingType === "flight" && booking.details.metadata?.flight && booking.paymentStatus === "paid") throw new ConflictException("Vui lòng liên hệ phòng vé để xử lý đơn đã thanh toán.")
     if (!["pending", "confirmed"].includes(booking.status)) {
       throw new BadRequestException({
         code: ErrorCode.BAD_REQUEST,
@@ -857,6 +849,7 @@ export class StayeaBookingService {
     return this.db.transaction(async tx => {
       const [current] = await tx.select().from(stayeaBookingsTable).where(or(eq(stayeaBookingsTable.id, id), eq(stayeaBookingsTable.bookingCode, id))).limit(1).for("update")
       if (!current) throw new NotFoundException("Không tìm thấy đơn.")
+      if (current.bookingType === "flight" && current.details.metadata?.flight) throw new ConflictException("Vui lòng xử lý đơn tại mục Phòng vé.")
       if (status === current.status) return current
       const transitions: Record<string, string[]> = { pending: ["confirmed", "cancelled"], confirmed: ["completed", "cancelled", "refunded"], completed: ["refunded"], cancelled: ["refunded"] }
       if (!transitions[current.status]?.includes(status)) throw new ConflictException("Không thể chuyển trạng thái đơn.")
@@ -1200,7 +1193,9 @@ export class StayeaBookingService {
         (inputDigits.length >= 4 && storedPhoneDigits.endsWith(inputDigits)))
     )
 
-    if (!emailMatches && !phoneMatches) {
+    const validPhone = booking.bookingType === "flight"
+      ? Boolean(storedPhoneDigits && phoneDigits(rawContact) === storedPhoneDigits) : phoneMatches
+    if (!emailMatches && !validPhone) {
       throw new NotFoundException({
         code: ErrorCode.RESOURCE_NOT_FOUND,
         message: "Không tìm thấy đơn đặt chỗ khớp với mã đơn và thông tin liên hệ",
@@ -1236,6 +1231,7 @@ export class StayeaBookingService {
       currency: booking.currency,
       customerName: contactInfo.fullName || "Quý khách STAYEA",
       maskedPhone,
+      flight: flightStatus(booking),
       partnerOrderCode: partnerOrder?.orderCode || null,
       partnerOrderStatus: partnerOrder?.status || null,
       driverInfo: (booking.details as any)?.driverInfo || null,

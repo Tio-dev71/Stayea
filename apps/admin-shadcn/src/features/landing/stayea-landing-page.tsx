@@ -1860,7 +1860,9 @@ export function StayeaLandingPage({ initialPage, isAdminPortal }: StayeaLandingP
       />
 
       {/* Floating AI Concierge VIP Assistant */}
-      <AiConciergeWidget />
+      <div className={currentPage === "flight-booking" ? "hidden lg:contents" : "contents"}>
+        <AiConciergeWidget />
+      </div>
     </div>
   )
 }

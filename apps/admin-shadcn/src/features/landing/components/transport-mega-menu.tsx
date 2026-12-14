@@ -167,7 +167,10 @@ export function TransportMegaMenu({ onClose, onNavigate }: TransportMegaMenuProp
           </div>
 
           {/* CTA Button */}
-          <div className="relative z-10 mt-6">
+          <div className="relative z-10 mt-6 flex flex-wrap gap-2">
+            <Link href="/flight-booking" onClick={onClose} className="inline-flex items-center gap-2 rounded-full bg-[#0c3b40] px-4 py-2.5 text-xs font-bold text-white hover:bg-teal-800">
+              <Plane className="size-4" /> Vé máy bay
+            </Link>
             <Link
               href="/transport"
               onClick={(e) => {

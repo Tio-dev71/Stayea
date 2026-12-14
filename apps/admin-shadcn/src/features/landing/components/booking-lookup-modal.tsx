@@ -13,6 +13,7 @@ import {
   Car,
   QrCode,
 } from "lucide-react"
+import { FlightStatus } from "./flight-status"
 import QRCode from "qrcode"
 import { stayeaApi } from "@/lib/stayea-api-service"
 
@@ -56,6 +57,7 @@ export function BookingLookupModal({
     }
   }, [open])
 
+  const lookupId = React.useRef(0)
   const [code, setCode] = React.useState(initialCode)
   const [contact, setContact] = React.useState(initialContact)
   const [isLoading, setIsLoading] = React.useState(false)
@@ -64,14 +66,18 @@ export function BookingLookupModal({
   const [qrDataUrl, setQrDataUrl] = React.useState<string>("")
 
   React.useEffect(() => {
+    lookupId.current++
+    setIsLoading(false)
     if (open) {
+      setTicket(null)
+      setErrorMsg(null)
       if (initialCode) setCode(initialCode)
       if (initialContact) setContact(initialContact)
     }
   }, [open, initialCode, initialContact])
 
   React.useEffect(() => {
-    if (!ticket?.bookingCode) {
+    if (!ticket?.bookingCode || ticket.flight) {
       setQrDataUrl("")
       return
     }
@@ -106,16 +112,19 @@ export function BookingLookupModal({
       setErrorMsg("Vui lòng nhập đầy đủ mã đặt chỗ (STA-...) và SĐT hoặc Email đã đặt.")
       return
     }
+    setTicket(null)
+    const current = ++lookupId.current
     setIsLoading(true)
     setErrorMsg(null)
     try {
       const result = await stayeaApi.lookupPublicBooking(code, contact)
-      setTicket(result)
+      if (lookupId.current === current) setTicket(result)
     } catch (err: any) {
+      if (lookupId.current !== current) return
       setTicket(null)
       setErrorMsg(err?.message || "Không tìm thấy đơn đặt chỗ khớp với thông tin đã nhập.")
     } finally {
-      setIsLoading(false)
+      if (lookupId.current === current) setIsLoading(false)
     }
   }
 
@@ -140,7 +149,7 @@ export function BookingLookupModal({
             </div>
             <div>
               <h3 id={id + "-title"} className="text-sm font-bold text-slate-900">Tra cứu đơn & E-Ticket QR</h3>
-              <p className="text-[11px] text-slate-500">Kiểm tra trạng thái phòng, xe đưa đón & mã QR lên xe</p>
+              <p className="text-[11px] text-slate-500">Kiểm tra đơn phòng, xe, báo giá và mã vé máy bay</p>
             </div>
           </div>
           <button
@@ -154,7 +163,16 @@ export function BookingLookupModal({
         </div>
 
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5">
-          <form onSubmit={handleLookup} className="space-y-3">
+          <form
+            onSubmit={handleLookup}
+            onChange={() => {
+              lookupId.current++
+              setIsLoading(false)
+              setTicket(null)
+              setErrorMsg(null)
+            }}
+            className="space-y-3"
+          >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label htmlFor={id + "-code"} className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -201,7 +219,8 @@ export function BookingLookupModal({
             </div>
           )}
 
-          {ticket && (
+          {ticket?.flight && <FlightStatus bookingCode={ticket.bookingCode} flight={ticket.flight} />}
+          {ticket && !ticket.flight && (
             <div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
               <div className="flex items-start justify-between gap-2">
                 <div>

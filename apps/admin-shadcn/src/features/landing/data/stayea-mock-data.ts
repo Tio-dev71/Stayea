@@ -656,6 +656,7 @@ export const FOOTER_COLUMNS = {
       { label: "Gói hành trình", href: "#packages" },
       { label: "Khám phá Phú Quốc", href: "#explore" },
       { label: "Di chuyển", href: "#transportation" },
+      { label: "Vé máy bay", href: "/flight-booking" },
       { label: "Ưu đãi", href: "#deals" },
     ],
   },

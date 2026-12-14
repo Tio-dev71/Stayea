@@ -452,6 +452,10 @@ export class StayeaPaymentService {
       })
     }
 
+    if (booking.bookingType === "flight" && booking.details.metadata?.flight) {
+      throw new BadRequestException("Đơn phòng vé chỉ nhận xác nhận chuyển khoản qua SePay.")
+    }
+
     // 3. Idempotency Check: if already paid, return early to avoid duplicate loyalty credits
     if (booking.paymentStatus === "paid") {
       return {
@@ -724,7 +728,7 @@ export class StayeaPaymentService {
         return { success: prior.status === "success", replayed: true, bookingCode: current.bookingCode }
       }
       const expired = isExpiredHold(current)
-      if (expired || current.paymentMethod === "checkin" || !["pending", "confirmed"].includes(current.status) || current.paymentStatus === "paid" || transferAmount !== Number(current.finalAmount)) {
+      if (expired || current.paymentMethod === "awaiting_quote" || current.paymentMethod === "checkin" || !["pending", "confirmed"].includes(current.status) || current.paymentStatus === "paid" || transferAmount !== Number(current.finalAmount)) {
         const message = "Khoản chuyển cần đối soát do số tiền hoặc trạng thái đơn không khớp."
         await tx.insert(stayeaPaymentTransactionsTable).values({
           id: `tx-${crypto.randomUUID()}`, bookingId: current.id, userId: current.userId, amount: String(transferAmount),
@@ -1361,7 +1365,8 @@ export class StayeaPaymentService {
    * Helper to dispatch booking confirmation voucher and partner order alert
    */
   private async dispatchNotifications(booking: any, paymentMethod: string) {
-    if (!this.notificationService) return
+    // Flight payments still need manual ticket issuance. No generic service voucher.
+    if (!this.notificationService || booking.bookingType === "flight") return
     try {
       const details = booking.details || {}
       const contactInfo = details.contactInfo || {}

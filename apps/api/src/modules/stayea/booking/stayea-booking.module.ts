@@ -1,3 +1,5 @@
+import { FlightRequestController } from "./flight-request.controller.js"
+import { FlightRequestService } from "./flight-request.service.js"
 import { Module } from "@nestjs/common"
 
 import { StayeaBookingController } from "@/modules/stayea/booking/stayea-booking.controller"
@@ -6,8 +8,8 @@ import { StayeaNotificationModule } from "@/modules/stayea/notification/stayea-n
 
 @Module({
   imports: [StayeaNotificationModule],
-  controllers: [StayeaBookingController],
-  providers: [StayeaBookingService],
+  controllers: [StayeaBookingController, FlightRequestController],
+  providers: [StayeaBookingService, FlightRequestService],
   exports: [StayeaBookingService],
 })
 export class StayeaBookingModule {}

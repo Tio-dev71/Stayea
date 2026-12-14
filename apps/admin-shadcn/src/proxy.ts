@@ -12,6 +12,7 @@ const PUBLIC_ROUTES = new Set([
   '/experience',
   '/packages',
   '/transport',
+  '/flight-booking',
   '/phu-quoc',
   '/deals',
   '/service-detail',

@@ -77,9 +77,11 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
         onNavigate("packages")
         break
       case "Di chuyển":
-      case "Vé máy bay":
       case "Đưa đón sân bay":
       case "Thuê xe tự lái":
+        onNavigate("transport")
+        break
+      case "Vé máy bay":
         onNavigate("flight-booking")
         break
       case "Ưu đãi":
@@ -213,7 +215,7 @@ export function StayeaFooter({ variant = "about", onNavigate }: StayeaFooterProp
                 Khám phá
               </h4>
               <ul className="space-y-2.5 text-xs text-white/80">
-                {["Lưu trú", "Trải nghiệm", "Gói du lịch", "Di chuyển", "Ưu đãi"].map((item) => (
+                {["Lưu trú", "Trải nghiệm", "Gói du lịch", "Di chuyển", "Vé máy bay", "Ưu đãi"].map((item) => (
                   <li key={item}>
                     <button
                       type="button"

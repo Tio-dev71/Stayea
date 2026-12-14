@@ -1162,11 +1162,12 @@ class StayeaApiService {
   /**
    * Admin: Get all platform bookings
    */
-  async getAllBookingsForAdmin(params?: { search?: string; status?: string }): Promise<any[]> {
+  async getAllBookingsForAdmin(params?: { search?: string; status?: string; excludeFlightDesk?: boolean }): Promise<any[]> {
     try {
       const searchParams = new URLSearchParams()
       if (params?.search) searchParams.set("search", params.search)
       if (params?.status) searchParams.set("status", params.status)
+      if (params?.excludeFlightDesk) searchParams.set("excludeFlightDesk", "true")
       searchParams.set("_t", Date.now().toString())
       const res = await this.fetchWithAuth(`/api/stayea/bookings/admin/all?${searchParams.toString()}`)
       if (res.ok) {
@@ -2949,11 +2950,10 @@ class StayeaApiService {
   }
 
   async lookupPublicBooking(code: string, contact: string): Promise<any | null> {
-    const q = new URLSearchParams({
-      code: code.trim().toUpperCase(),
-      contact: contact.trim(),
+    const res = await fetch(`${this.baseUrl}/bookings/lookup`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, cache: "no-store",
+      body: JSON.stringify({ code: code.trim().toUpperCase(), contact: contact.trim() }),
     })
-    const res = await fetch(`${this.baseUrl}/bookings/lookup?${q.toString()}`)
     const json = await res.json().catch(() => ({}))
     if (!res.ok) {
       throw new Error(json.message || "Không tìm thấy đơn đặt chỗ phù hợp.")

@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect, useMemo } from "react"
+import { FlightDesk } from "./components/flight-desk"
 import { toast } from "sonner"
 import { Calendar, ChevronDown, Plus, RefreshCw } from "lucide-react"
 import { StayeaAdminHeader } from "@/features/admin-dashboard/components/stayea-admin-header"
@@ -48,7 +49,7 @@ export function StayeaAdminBookingsPage({
   const fetchBookings = async () => {
     setIsLoading(true)
     try {
-      const realItems = await stayeaApi.getAllBookingsForAdmin()
+      const realItems = await stayeaApi.getAllBookingsForAdmin({ excludeFlightDesk: true })
       if (Array.isArray(realItems) && realItems.length > 0) {
         const mapped: BookingRecord[] = realItems.map((item: any) => {
           let bookingStatus: BookingRecord["bookingStatus"] = "Chờ xác nhận"
@@ -432,6 +433,7 @@ export function StayeaAdminBookingsPage({
 
             {/* Main Content Layout */}
             <div className="space-y-6">
+              <FlightDesk />
               {/* 4 KPI Cards */}
               <BookingsKpiCards kpis={dynamicKpis} />
 

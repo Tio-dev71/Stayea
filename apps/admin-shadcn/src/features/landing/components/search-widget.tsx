@@ -518,14 +518,18 @@ export function SearchWidget({ onNavigate }: SearchWidgetProps = {}) {
                     "Thuê ô tô tự lái (4 - 7 chỗ)",
                     "Thuê xe máy tay ga",
                     "Tài xế riêng theo ngày",
-                    "Đặt vé máy bay khứ hồi Phú Quốc",
+                    "Vé máy bay nội địa",
                   ].map((s) => (
                     <button
                       key={s}
                       type="button"
                       onClick={() => {
-                        setServiceType(s)
                         setServiceDropdownOpen(false)
+                        if (s.includes("máy bay")) {
+                          window.location.assign("/flight-booking")
+                          return
+                        }
+                        setServiceType(s)
                       }}
                       className="w-full text-left px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:text-[#0c3b40] hover:bg-teal-50/50 rounded-lg flex items-center justify-between"
                     >

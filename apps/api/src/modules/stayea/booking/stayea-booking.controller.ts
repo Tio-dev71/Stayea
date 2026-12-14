@@ -51,6 +51,16 @@ export class StayeaBookingController {
 
   @Public()
   @Throttle({ default: { limit: 15, ttl: 60000 } })
+  @Post("lookup")
+  async lookupByContact(@Body() body: { code?: string; contact?: string }) {
+    return this.bookingService.lookupPublicBooking(
+      typeof body?.code === "string" ? body.code : "",
+      typeof body?.contact === "string" ? body.contact : "",
+    )
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @Get("lookup")
   @ApiOperation({ summary: "Public booking / E-Ticket lookup using booking code + contact phone/email" })
   async lookupPublicBooking(

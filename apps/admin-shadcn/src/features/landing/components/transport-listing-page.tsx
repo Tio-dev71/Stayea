@@ -357,6 +357,9 @@ export function TransportListingPage({ onNavigate, initialTab }: TransportListin
 
       {/* 2. Main Container */}
       <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        <a href="/flight-booking" className="mb-5 flex items-center justify-between gap-3 rounded-xl bg-teal-50 px-5 py-4 text-sm font-bold text-teal-950 hover:bg-teal-100">
+          Vé máy bay nội địa <span>Tìm chuyến bay →</span>
+        </a>
         {/* Transparent Fixed Route Fare Matrix (taxinoibai.net pattern) */}
         {popularRoutes.length > 0 && (
           <div className="mb-8 bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">

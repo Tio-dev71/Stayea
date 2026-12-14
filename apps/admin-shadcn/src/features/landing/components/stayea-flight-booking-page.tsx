@@ -1,445 +1,512 @@
 "use client"
 
-import * as React from "react"
-import { CheckCircle2, X, ChevronDown, Plane, ShieldCheck, Check, ArrowRight } from "lucide-react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "@workspace/ui/components/dialog" 
-import { StayeaFlightBookingHero } from "./stayea-flight-booking-hero"
-import { StayeaFlightAppliedDiscountBanner } from "./stayea-flight-applied-discount-banner"
-import { StayeaFlightSearchBar } from "./stayea-flight-search-bar"
-import { StayeaFlightFilterSidebar } from "./stayea-flight-filter-sidebar"
-import { StayeaFlightDateStrip } from "./stayea-flight-date-strip"
-import { StayeaFlightCardItem } from "./stayea-flight-card-item"
-import { StayeaFlightSummarySidebar } from "./stayea-flight-summary-sidebar"
-import {
-  STAYEA_FLIGHT_SEARCH_DEFAULT,
-  STAYEA_FLIGHT_DATES,
-  STAYEA_FLIGHT_RESULTS,
-  STAYEA_FLIGHT_BOOKING_SUMMARY,
-} from "@/features/landing/data/stayea-mock-data"
-import type { FlightItem, FlightBookingSummary } from "@/features/landing/data/stayea-mock-data"
+  ArrowLeftRight,
+  CalendarDays,
+  CheckCircle2,
+  ChevronDown,
+  Headphones,
+  Plane,
+  PlaneLanding,
+  PlaneTakeoff,
+  Search,
+  Ticket,
+  UsersRound,
+} from "lucide-react"
+import { hotline, phoneHref, zaloHref } from "@/lib/stayea-contact"
+import { city, partyText, plusDays, shortDate, vnDate, type Party } from "../flight"
+import { AirportList, FlightCalendar, Passengers, Picker } from "./flight-picker"
+import { BookingLookupModal } from "./booking-lookup-modal"
 
-export interface StayeaFlightBookingPageProps {
-  readonly onNavigate?: (route: string) => void
+type PickerId = "from" | "to" | "departure" | "returnDate" | "party"
+const labels = {
+  from: "Điểm khởi hành",
+  to: "Điểm đến",
+  departure: "Ngày đi",
+  returnDate: "Ngày về",
+  party: "Hành khách",
+}
+const icons = {
+  from: PlaneTakeoff,
+  to: PlaneLanding,
+  departure: CalendarDays,
+  returnDate: CalendarDays,
+  party: UsersRound,
+}
+const input =
+  "mt-1 block w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-base font-normal focus:border-teal-700"
+type Schedule = {
+  flightNumber: string
+  airlineName: string
+  departureTime: string
+  arrivalTime: string
+  price: string
 }
 
-export function StayeaFlightBookingPage({ onNavigate }: StayeaFlightBookingPageProps) {
-  const [toastMessage, setToastMessage] = React.useState<string | null>(null)
-  const [showAppliedBanner, setShowAppliedBanner] = React.useState<boolean>(true)
-  const [selectedDateId, setSelectedDateId] = React.useState<string>("date-4")
-  const [selectedFlightId, setSelectedFlightId] = React.useState<string>("fl-1")
-  const [sortOption, setSortOption] = React.useState<string>("price-asc")
-  const [bookingSummary, setBookingSummary] = React.useState<FlightBookingSummary>(
-    STAYEA_FLIGHT_BOOKING_SUMMARY
-  )
-  const [showCheckoutModal, setShowCheckoutModal] = React.useState<boolean>(false)
-  const [passengerName, setPassengerName] = React.useState<string>("")
-  const [passengerPhone, setPassengerPhone] = React.useState<string>("")
-  const [passengerEmail, setPassengerEmail] = React.useState<string>("")
-  const [passengerNotes, setPassengerNotes] = React.useState<string>("")
-  const [requestReference, setRequestReference] = React.useState<string>("PQC-REQ-8921")
-  const [isProcessing, setIsProcessing] = React.useState<boolean>(false)
-  const [bookingSuccess, setBookingSuccess] = React.useState<boolean>(false)
-
-  function showToast(msg: string) {
-    setToastMessage(msg)
-    setTimeout(() => {
-      setToastMessage(null)
-    }, 3500)
-  }
-
-  function handleConfirmBooking() {
-    if (!passengerName.trim() || !passengerPhone.trim()) {
-      showToast("Vui lòng điền họ tên hành khách và số điện thoại liên hệ.")
-      return
-    }
-
-    setIsProcessing(true)
-    setTimeout(() => {
-      const generatedRef = `PQC-REQ-${Math.floor(1000 + Math.random() * 9000)}`
-      setRequestReference(generatedRef)
-      setIsProcessing(false)
-      setShowCheckoutModal(false)
-      setBookingSuccess(true)
-      showToast(`Yêu cầu giữ chỗ đã được tiếp nhận thành công! Mã: ${generatedRef}`)
-    }, 1000)
-  }
-
-  function handleSelectFlight(flight: FlightItem) {
-    setSelectedFlightId(flight.id)
-
-    // Calculate dynamic pricing based on selected flight and voucher
-    const basePrice = flight.originalPrice || flight.price
-    const discountAmount = Math.round(basePrice * 0.1) // 10%
-    const taxesAndFees = 320_000
-    const total = basePrice - discountAmount + taxesAndFees
-
-    setBookingSummary({
-      ...bookingSummary,
-      flightId: flight.id,
-      airlineName: flight.airline.name,
-      airlineType: flight.airline.type,
-      flightNumber: flight.flightNumber,
-      departureTime: flight.departureTime,
-      arrivalTime: flight.arrivalTime,
-      originalTicketPrice: basePrice,
-      clubDiscountAmount: discountAmount,
-      totalPayment: total,
-    })
-
-    showToast(`Đã chọn chuyến bay ${flight.flightNumber} (${flight.airline.name})!`)
-  }
-
+function RouteOptions({
+  from,
+  to,
+  day,
+  select,
+}: {
+  from: string
+  to: string
+  day: string
+  select: (value: string) => void
+}) {
+  const [list, set] = useState<Schedule[] | null>()
+  useEffect(() => {
+    const controller = new AbortController()
+    const params = new URLSearchParams({ fromAirport: from, toAirport: to, departureDate: day })
+    fetch("/api/stayea/flights/search?" + params, { signal: controller.signal, cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error()
+        const json = await response.json()
+        const items = json.items ?? json.data?.items
+        if (!Array.isArray(items)) throw new Error()
+        if (!controller.signal.aborted) set(items)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) set(null)
+      })
+    return () => controller.abort()
+  }, [from, to, day])
   return (
-    <div className="min-h-screen bg-[#F8FAFC] pb-24">
-      {/* Toast Notification */}
-      {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2.5 bg-[#0A2239] text-white px-4 py-3 rounded-2xl shadow-xl text-xs sm:text-sm animate-in fade-in slide-in-from-bottom-3 duration-200">
-          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
-          <button
-            type="button"
-            onClick={() => setToastMessage(null)}
-            className="p-1 hover:bg-white/10 rounded-lg text-slate-300 ml-2 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        </div>
+    <div className="space-y-2 border-b border-slate-200 py-4">
+      <h3 className="font-bold">
+        {from} → {to} · {shortDate(day)}
+      </h3>
+      {list === undefined ? (
+        <p role="status">Đang tìm lịch bay…</p>
+      ) : !list?.length ? (
+        <p className="text-sm text-slate-600">
+          {list === null ? "Chưa tải được lịch bay." : "Chưa có lịch tham khảo cho ngày này."} Phòng vé sẽ
+          kiểm tra khi nhận yêu cầu.
+        </p>
+      ) : (
+        <label className="block text-sm">
+          Chuyến ưu tiên · Giá tham khảo mỗi khách
+          <select className={input} onChange={(e) => select(e.target.value)}>
+            <option value="">Linh hoạt giờ bay</option>
+            {list.map((f, i) => (
+              <option key={i} value={f.flightNumber + " " + f.departureTime}>
+                {f.airlineName} · {f.flightNumber} · {f.departureTime} – {f.arrivalTime}
+                {Number(f.price) > 0 ? " · " + Number(f.price).toLocaleString("vi-VN") + " đ" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
+    </div>
+  )
+}
 
-      {/* 1. Hero Panorama Banner with Breadcrumb & 4 Badges */}
-      <StayeaFlightBookingHero
-        onNavigateBreadcrumb={(target) => onNavigate?.(target)}
-      />
-
-      {/* 2. Main Page Content Container */}
-      <div className="max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-        {/* 2a. Green Applied Discount Alert */}
-        {showAppliedBanner && (
-          <StayeaFlightAppliedDiscountBanner
-            code="STAYEA10AIR"
-            title="Đã áp dụng ưu đãi Giảm 10% vé máy bay"
-            description="Ưu đãi từ Stayea Club đã được áp dụng vào giá vé. Bạn có thể tiếp tục tìm kiếm và hoàn tất đặt vé."
-            onChangeOffer={() => onNavigate?.("stayea-club-claimed")}
-            onClose={() => setShowAppliedBanner(false)}
-          />
-        )}
-
-        {/* 2b. Horizontal Transport Tabs & Flight Search Bar */}
-        <StayeaFlightSearchBar
-          query={STAYEA_FLIGHT_SEARCH_DEFAULT}
-          activeTab="plane"
-          onTabChange={(tab) => {
-            if (tab !== "plane") {
-              onNavigate?.("transport")
-            }
+export function StayeaFlightBookingPage({ onNavigate }: { onNavigate?: (item: string) => void }) {
+  const [from, setFrom] = useState("PQC")
+  const [to, setTo] = useState("HAN")
+  const [today, setToday] = useState("")
+  const [departure, setDeparture] = useState("")
+  const [back, setBack] = useState("")
+  const [round, setRound] = useState(false)
+  const [party, setParty] = useState<Party>({ adults: 1, children: 0, infants: 0 })
+  const [picker, setPicker] = useState<PickerId>()
+  const [lookup, setLookup] = useState(false)
+  const [search, setSearch] = useState(false)
+  const [outbound, setOutbound] = useState("")
+  const [inbound, setInbound] = useState("")
+  const [error, setError] = useState("")
+  const [sending, setSending] = useState(false)
+  const [success, setSuccess] = useState<{ bookingCode: string; phone: string }>()
+  const pending = useRef<{ body: string; id: string } | undefined>(undefined)
+  const section = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const day = vnDate()
+    setToday(day)
+    setDeparture(plusDays(day, 1))
+  }, [])
+  function reveal() {
+    requestAnimationFrame(() =>
+      section.current?.scrollIntoView({
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+        block: "start",
+      }),
+    )
+  }
+  function reset() {
+    setSearch(false)
+    setError("")
+    setOutbound("")
+    setInbound("")
+  }
+  function toggle(next: boolean) {
+    if (next === round) return
+    reset()
+    setRound(next)
+    if (next && back < departure)
+      setBack(plusDays(departure, 3) > plusDays(today, 365) ? departure : plusDays(departure, 3))
+  }
+  function field(key: PickerId) {
+    const Icon = icons[key]
+    const code = key === "from" ? from : key === "to" ? to : ""
+    const day = key === "departure" ? departure : back
+    return (
+      <button
+        type="button"
+        disabled={sending}
+        aria-haspopup="dialog"
+        onClick={() => {
+          setToday(vnDate())
+          setPicker(key)
+        }}
+        className="flex min-h-[76px] min-w-0 flex-1 items-center gap-3 rounded-2xl border border-slate-200 bg-white px-3 text-left transition-colors hover:border-teal-600 focus-visible:outline-teal-700 sm:px-4"
+      >
+        <Icon className="size-5 shrink-0 text-teal-800" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-xs font-medium text-slate-500">{labels[key]}</span>
+          <span className="mt-1 block text-sm font-bold sm:text-base">
+            {code ? (
+              <>
+                {city(code)} <span className="text-teal-700">{code}</span>
+              </>
+            ) : key === "party" ? (
+              partyText(party)
+            ) : day ? (
+              shortDate(day)
+            ) : (
+              "Chọn ngày"
+            )}
+          </span>
+        </span>
+        {!code && <ChevronDown size={15} className="hidden shrink-0 text-slate-400 sm:block" />}
+      </button>
+    )
+  }
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (sending) return
+    const data = new FormData(e.currentTarget)
+    const phone = String(data.get("phone")).trim()
+    const note = [
+      outbound && "Chiều đi " + outbound,
+      inbound && "Chiều về " + inbound,
+      String(data.get("note")).trim(),
+    ]
+      .filter(Boolean)
+      .join(" · ")
+    const payload = {
+      from,
+      to,
+      departure,
+      returnDate: round ? back : undefined,
+      ...party,
+      fullName: String(data.get("name")).trim(),
+      phone,
+      email: String(data.get("email")).trim(),
+      note,
+    }
+    const body = JSON.stringify(payload)
+    if (pending.current?.body !== body) pending.current = { body, id: crypto.randomUUID() }
+    setSending(true)
+    setError("")
+    try {
+      const res = await fetch("/api/stayea/flight-requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, requestId: pending.current.id }),
+      })
+      const result = await res.json()
+      if (!res.ok || !result.bookingCode)
+        throw new Error(result.detail || result.message || "Vui lòng kiểm tra lại yêu cầu.")
+      setSuccess({ bookingCode: result.bookingCode, phone })
+      pending.current = undefined
+      reveal()
+    } catch (err) {
+      setError(
+        err instanceof Error && !(err instanceof TypeError) && !(err instanceof SyntaxError)
+          ? err.message
+          : "Chưa thể xác nhận đã nhận yêu cầu. Vui lòng thử gửi lại.",
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+  return (
+    <main className="min-h-[80vh] bg-[#f3f8f7] pb-24 text-[#0c3b40]">
+      <section className="relative isolate overflow-hidden bg-[#0c3b40] text-white">
+        <div
+          className="absolute inset-0 -z-10 bg-cover bg-center"
+          style={{
+            backgroundImage:
+              "linear-gradient(95deg,rgba(4,35,44,.91),rgba(4,48,58,.62) 55%,rgba(4,48,58,.15)),url(/homepagemainbanner.png)",
           }}
-          onSearch={() => showToast("Đang cập nhật danh sách chuyến bay phù hợp...")}
         />
-
-        {/* Regulatory & Compliance Notice: Request-to-Book Concierge */}
-        <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200/90 flex items-start gap-3.5 text-xs text-amber-950">
-          <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <span className="font-bold text-amber-900 block text-xs sm:text-sm">
-              Dịch Vụ Tư Vấn &amp; Đặt Giữ Chỗ Chuyến Bay (Request-to-Book Concierge)
-            </span>
-            <p className="text-amber-800 leading-relaxed text-[11px] sm:text-xs">
-              STAYEA là đơn vị lữ hành cao cấp hỗ trợ du khách tìm kiếm hành trình và săn vé máy bay giá tốt tới Phú Quốc. Giá vé và lịch bay hiển thị theo biểu phí thời gian thực; chuyên viên phòng vé STAYEA sẽ liên hệ đối soát tình trạng chỗ thực tế với các hãng hàng không nội địa (Vietnam Airlines, Vietjet Air, Bamboo Airways) để giữ chỗ và xuất vé chính hãng theo quy định.
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-6 px-5 pb-24 pt-8 sm:pb-32 sm:pt-14">
+          <div>
+            <button
+              onClick={() => onNavigate?.("transport")}
+              className="mb-4 text-sm text-white/90 hover:underline"
+            >
+              ← Di chuyển
+            </button>
+            <h1 className="text-3xl font-bold tracking-tight sm:text-5xl">Tìm vé máy bay</h1>
+            <p className="mt-3 max-w-md text-sm leading-6 text-white/95 sm:text-base">
+              Chọn hành trình nội địa. Phòng vé Stayea kiểm tra chỗ và báo tổng giá trước khi bạn thanh
+              toán.
             </p>
           </div>
-        </div>
-
-        {/* 2c. 3-Column Main Flight Booking Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Col 1: Left Filter Sidebar (3 cols on lg) */}
-          <div className="lg:col-span-3">
-            <StayeaFlightFilterSidebar
-              onFilterChange={(_cat, val, checked) =>
-                showToast(`Đã cập nhật bộ lọc: ${val} (${checked ? "chọn" : "bỏ"})`)
-              }
-            />
+          <div aria-hidden className="hidden items-center gap-5 text-3xl font-bold lg:flex">
+            {from}
+            <div className="relative w-40 border-t border-dashed border-white/80">
+              <Plane className="absolute -top-5 left-1/2 size-8 -translate-x-1/2 rotate-45 fill-amber-300 text-amber-300" />
+            </div>
+            {to}
           </div>
+        </div>
+      </section>
 
-          {/* Col 2: Center Flight List (6 cols on lg) */}
-          <div className="lg:col-span-6 space-y-4">
-            {/* Header: Title + Sorting */}
-            <div className="flex items-center justify-between">
-              <h2 className="text-base sm:text-lg font-black text-[#0A2239] tracking-tight">
-                Chuyến bay đi: Hà Nội → Phú Quốc
-              </h2>
-
-              {/* Sort Dropdown */}
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500 hidden sm:inline">Sắp xếp theo</span>
-                <div className="relative">
-                  <select
-                    value={sortOption}
-                    onChange={(e) => setSortOption(e.target.value)}
-                    className="appearance-none bg-white border border-slate-200/90 rounded-xl px-3 py-1.5 pr-7 text-xs font-semibold text-slate-800 shadow-2xs cursor-pointer focus:outline-none focus:ring-1 focus:ring-blue-500"
+      <div className="relative mx-auto -mt-16 max-w-6xl px-3 sm:-mt-20 sm:px-5">
+        {!success && (
+          <div className="rounded-3xl bg-white p-4 shadow-[0_14px_45px_rgba(12,59,64,.10)] sm:p-7">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div className="inline-flex rounded-full bg-[#edf5f3] p-1 text-sm font-bold">
+                {["Một chiều", "Khứ hồi"].map((s, i) => (
+                  <button
+                    key={s}
+                    disabled={sending}
+                    aria-pressed={round === !!i}
+                    onClick={() => toggle(!!i)}
+                    className="rounded-full px-4 py-2 transition-colors aria-pressed:bg-[#0c3b40] aria-pressed:text-white"
                   >
-                    <option value="price-asc">Giá thấp nhất</option>
-                    <option value="price-desc">Giá cao nhất</option>
-                    <option value="depart-early">Cất cánh sớm nhất</option>
-                    <option value="duration-fast">Thời gian bay ngắn nhất</option>
-                  </select>
-                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                </div>
+                    {s}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setLookup(true)}
+                className="flex items-center gap-1.5 text-sm font-semibold hover:underline"
+              >
+                <Ticket size={18} />
+                Tra cứu vé
+              </button>
+            </div>
+            <div className="grid gap-3 lg:grid-cols-[1.25fr_1fr]">
+              <div className="relative flex flex-col gap-2 sm:flex-row sm:gap-3">
+                {field("from")}
+                <button
+                  disabled={sending}
+                  aria-label="Đảo chiều bay"
+                  onClick={() => {
+                    reset()
+                    setFrom(to)
+                    setTo(from)
+                  }}
+                  className="absolute right-4 top-1/2 grid size-10 -translate-y-1/2 place-items-center rounded-full border border-teal-100 bg-white text-teal-800 shadow-md transition-transform hover:scale-105 sm:left-1/2 sm:-translate-x-1/2"
+                >
+                  <ArrowLeftRight size={18} className="rotate-90 sm:rotate-0" />
+                </button>
+                {field("to")}
+              </div>
+              <div className="flex gap-2">
+                {field("departure")}
+                {round && field("returnDate")}
               </div>
             </div>
-
-            {/* Date Selector Carousel Strip */}
-            <StayeaFlightDateStrip
-              dates={STAYEA_FLIGHT_DATES}
-              selectedDateId={selectedDateId}
-              onSelectDate={(id) => {
-                setSelectedDateId(id)
-                showToast("Đang tải dữ liệu chuyến bay cho ngày được chọn...")
-              }}
-              onPrev={() => showToast("Đang tải các ngày trước...")}
-              onNext={() => showToast("Đang tải các ngày sau...")}
-            />
-
-            {/* Flight Cards List */}
-            <div className="space-y-3">
-              {STAYEA_FLIGHT_RESULTS.length === 0 ? (
-                <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
-                  <p className="text-sm font-semibold text-slate-800">
-                    Chưa có chặng bay nào được cập nhật cho tuyến này.
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    Bạn có thể cập nhật các lịch bay mới từ hệ thống quản trị STAYEA.
-                  </p>
-                </div>
-              ) : (
-                STAYEA_FLIGHT_RESULTS.map((flight) => (
-                  <StayeaFlightCardItem
-                    key={flight.id}
-                    flight={flight}
-                    isSelected={flight.id === selectedFlightId}
-                    onSelect={handleSelectFlight}
-                  />
-                ))
-              )}
+            <div className="mt-3 flex flex-col gap-3 sm:flex-row">
+              {field("party")}
+              <button
+                disabled={sending || !departure}
+                onClick={() => {
+                  if (departure < vnDate()) {
+                    setToday(vnDate())
+                    setPicker("departure")
+                    return
+                  }
+                  setSearch(true)
+                  reveal()
+                }}
+                className="flex min-h-14 items-center justify-center gap-2 rounded-2xl bg-[#ffc958] px-8 font-bold text-[#092e34] transition-colors hover:bg-[#ffbd37] disabled:opacity-60 sm:w-2/5"
+              >
+                <Search size={19} />
+                Tìm chuyến bay
+              </button>
             </div>
           </div>
+        )}
 
-          {/* Col 3: Right Trip Summary & Price Breakdown Sidebar (3 cols on lg) */}
-          <div className="lg:col-span-3">
-            <StayeaFlightSummarySidebar
-              summary={bookingSummary}
-              onChangeFlight={() => showToast("Vui lòng chọn một chuyến bay khác trong danh sách")}
-              onChangePassengers={() => showToast("Chỉnh sửa số lượng hành khách")}
-              onChangeVoucher={() => onNavigate?.("stayea-club-claimed")}
-              onProceedBooking={() => setShowCheckoutModal(true)}
-            />
+        <div ref={section} className="scroll-mt-24">
+          {success ? (
+            <div className="mx-auto max-w-xl space-y-4 rounded-3xl bg-white p-6 text-center shadow-lg">
+              <CheckCircle2 className="mx-auto size-11 text-teal-700" />
+              <h2 className="text-xl font-bold">Đã nhận yêu cầu báo giá</h2>
+              <p>
+                {city(from)} {round ? "⇄" : "→"} {city(to)} · {shortDate(departure)}{" "}
+                {round && "– " + shortDate(back)}
+              </p>
+              <strong className="block select-all break-all rounded-xl bg-teal-50 p-3 font-mono">
+                {success.bookingCode}
+              </strong>
+              <p className="text-sm leading-6">
+                Lưu mã Stayea này để tra cứu cùng số điện thoại hoặc email. Phòng vé sẽ liên hệ xác nhận.
+                Bạn chưa có vé và chưa cần chuyển khoản.
+              </p>
+              <button
+                className="w-full rounded-xl bg-[#0c3b40] py-3 font-bold text-white"
+                onClick={() => setLookup(true)}
+              >
+                Tra cứu yêu cầu
+              </button>
+              <button
+                className="text-sm font-bold underline"
+                onClick={() => {
+                  reset()
+                  setSuccess(undefined)
+                }}
+              >
+                Tìm hành trình khác
+              </button>
+            </div>
+          ) : (
+            search && (
+              <form
+                onSubmit={submit}
+                className="mt-6 grid gap-6 rounded-3xl border border-teal-900/10 bg-white p-5 sm:p-7 lg:grid-cols-2 lg:gap-12"
+              >
+                <div>
+                  <h2 className="text-xl font-bold">Hành trình của bạn</h2>
+                  <p className="mt-1 text-sm">{partyText(party)}</p>
+                  <RouteOptions from={from} to={to} day={departure} select={setOutbound} />
+                  {round && <RouteOptions from={to} to={from} day={back} select={setInbound} />}
+                  <p className="mt-4 text-sm leading-6 text-teal-800">
+                    Báo giá sẽ gồm thuế, phí và điều kiện hành lý cho cả đoàn. Gửi yêu cầu miễn phí, chưa
+                    giữ chỗ.
+                  </p>
+                </div>
+                <div className="space-y-4 text-sm font-semibold [&_label]:block">
+                  <h2 className="text-xl font-bold">Nhận báo giá từ phòng vé</h2>
+                  <label>
+                    Họ tên người liên hệ
+                    <input
+                      className={input}
+                      name="name"
+                      autoComplete="name"
+                      minLength={2}
+                      maxLength={100}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Số di động Việt Nam
+                    <input
+                      className={input}
+                      name="phone"
+                      type="tel"
+                      autoComplete="tel"
+                      maxLength={24}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Email (tùy chọn)
+                    <input
+                      className={input}
+                      name="email"
+                      type="email"
+                      autoComplete="email"
+                      maxLength={254}
+                    />
+                  </label>
+                  <label>
+                    Ghi chú (tùy chọn)
+                    <textarea
+                      className={input}
+                      name="note"
+                      rows={2}
+                      maxLength={380}
+                      placeholder="Giờ bay mong muốn, hành lý ký gửi…"
+                    />
+                  </label>
+                  {error && (
+                    <p role="alert" className="text-red-700">
+                      {error}
+                    </p>
+                  )}
+                  <button
+                    className="w-full rounded-xl bg-[#0c3b40] py-4 text-white hover:bg-teal-800 disabled:opacity-60"
+                    disabled={sending}
+                  >
+                    {sending ? "Đang gửi…" : "Gửi yêu cầu báo giá"}
+                  </button>
+                </div>
+              </form>
+            )
+          )}
+        </div>
+        <div className="mx-2 mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-teal-900/15 py-6">
+          <div className="flex items-center gap-3">
+            <Headphones size={26} />
+            <div>
+              <h2 className="font-bold">Hỗ trợ từ phòng vé</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                Đổi lịch, hoàn vé hoặc mua thêm hành lý theo điều kiện của hãng.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-4 text-sm font-bold">
+            <a href={phoneHref}>{hotline}</a>
+            <a href={zaloHref} className="rounded-full border border-teal-800 px-5 py-2">
+              Chat Zalo
+            </a>
           </div>
         </div>
       </div>
-
-      {/* =========================================================================
-          DIALOG MODAL: XÁC NHẬN YÊU CẦU GIỮ CHỖ CHUYẾN BAY (REQUEST-TO-BOOK)
-      ========================================================================= */}
-      <Dialog open={showCheckoutModal} onOpenChange={setShowCheckoutModal}>
-        <DialogContent className="sm:max-w-lg rounded-2xl p-6">
-          <DialogHeader>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#1E3A8A] border border-blue-200">
-                <Plane className="w-3 h-3" /> Chuyến bay thẳng
-              </span>
-              <span className="text-xs text-amber-700 font-semibold flex items-center gap-1">
-                <ShieldCheck className="w-3 h-3" /> Request-to-Book Concierge
-              </span>
-            </div>
-            <DialogTitle className="text-lg font-black text-[#0A2239]">
-              Thông Tin Hành Khách &amp; Yêu Cầu Giữ Chỗ
-            </DialogTitle>
-            <DialogDescription className="text-xs text-slate-500">
-              Vui lòng cung cấp thông tin để chuyên viên phòng vé STAYEA đối soát chỗ thực tế với hãng hàng không.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 my-2">
-            {/* Flight Brief Info */}
-            <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-bold text-slate-800">
-                  {bookingSummary.flightNumber} ({bookingSummary.airlineName})
-                </span>
-                <span className="text-slate-500 font-medium">Hạng Eco Standard</span>
-              </div>
-              <div className="flex items-center justify-between font-bold text-sm text-[#0A2239]">
-                <span>{bookingSummary.departureTime} (HAN)</span>
-                <ArrowRight className="w-4 h-4 text-slate-400" />
-                <span>{bookingSummary.arrivalTime} (PQC)</span>
-              </div>
-              <div className="text-[11px] text-slate-500">
-                Hành khách dự kiến: {bookingSummary.passengerText}
-              </div>
-            </div>
-
-            {/* Passenger Contact Input Form */}
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-bold text-slate-800 block mb-1">
-                  Họ và tên hành khách (theo CCCD / Hộ chiếu) *
-                </label>
-                <input
-                  type="text"
-                  placeholder="NGUYEN VAN A"
-                  value={passengerName}
-                  onChange={(e) => setPassengerName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-slate-800 block mb-1">
-                    Số điện thoại liên hệ *
-                  </label>
-                  <input
-                    type="tel"
-                    placeholder="0912 345 678"
-                    value={passengerPhone}
-                    onChange={(e) => setPassengerPhone(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-800 block mb-1">
-                    Email nhận vé điện tử
-                  </label>
-                  <input
-                    type="email"
-                    placeholder="khachhang@example.com"
-                    value={passengerEmail}
-                    onChange={(e) => setPassengerEmail(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-slate-800 block mb-1">
-                  Yêu cầu đặc biệt (Hành lý ký gửi, chỗ ngồi ưu tiên, suất ăn)
-                </label>
-                <textarea
-                  rows={2}
-                  placeholder="Ví dụ: Thêm 20kg hành lý ký gửi, chọn ghế gần cửa sổ..."
-                  value={passengerNotes}
-                  onChange={(e) => setPassengerNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]/20 focus:border-[#1E3A8A] resize-none"
-                />
-              </div>
-            </div>
-
-            {/* Estimated Price Row */}
-            <div className="p-3.5 rounded-xl bg-blue-50 border border-blue-100 flex items-center justify-between">
-              <div>
-                <span className="text-[11px] text-slate-500 block">Biểu phí tham khảo (đã gồm thuế, phí hãng)</span>
-                <span className="text-xs text-emerald-700 font-semibold flex items-center gap-1">
-                  <ShieldCheck className="w-3.5 h-3.5" /> Tiết kiệm {new Intl.NumberFormat("vi-VN").format(bookingSummary.clubDiscountAmount)}đ nhờ Stayea Club
-                </span>
-              </div>
-              <span className="text-lg font-black text-[#1E3A8A]">
-                {new Intl.NumberFormat("vi-VN").format(bookingSummary.totalPayment)}đ
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setShowCheckoutModal(false)}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-all cursor-pointer"
-            >
-              Hủy
-            </button>
-            <button
-              type="button"
-              disabled={isProcessing}
-              onClick={handleConfirmBooking}
-              className="px-5 py-2.5 rounded-xl bg-[#1E3A8A] hover:bg-[#1E40AF] text-white text-xs font-semibold shadow-xs transition-all active:scale-95 cursor-pointer flex items-center gap-2"
-            >
-              {isProcessing ? (
-                <span>Đang gửi yêu cầu giữ chỗ...</span>
-              ) : (
-                <>
-                  <span>Gửi Yêu Cầu Giữ Chỗ</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              )}
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* =========================================================================
-          DIALOG MODAL: TIẾP NHẬN YÊU CẦU THÀNH CÔNG
-      ========================================================================= */}
-      <Dialog open={bookingSuccess} onOpenChange={setBookingSuccess}>
-        <DialogContent className="sm:max-w-md rounded-2xl p-6 text-center">
-          <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3 shadow-2xs">
-            <Check className="w-8 h-8 stroke-[3]" />
-          </div>
-          <DialogTitle className="text-lg sm:text-xl font-black text-[#0A2239]">
-            Tiếp nhận yêu cầu giữ chỗ thành công!
-          </DialogTitle>
-          <DialogDescription className="text-xs text-slate-600 mt-1">
-            Mã yêu cầu giữ chỗ: <strong className="font-mono text-slate-900 font-black">{requestReference}</strong>. Chuyên viên phòng vé STAYEA sẽ đối soát tình trạng chỗ thực tế với hãng và liên hệ lại quý khách trong vòng 15 phút.
-          </DialogDescription>
-
-          <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs text-slate-600 space-y-1 my-3 text-left">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Hành khách:</span>
-              <span className="font-semibold text-slate-800">{passengerName || "Quý khách"}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Số điện thoại:</span>
-              <span className="font-semibold text-slate-800">{passengerPhone}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Chuyến bay:</span>
-              <span className="font-semibold text-slate-800">{bookingSummary.flightNumber} ({bookingSummary.departureTime} - {bookingSummary.arrivalTime})</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Hành trình:</span>
-              <span className="font-semibold text-slate-800">Hà Nội (HAN) → Phú Quốc (PQC)</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-400">Giá vé tham khảo:</span>
-              <span className="font-bold text-[#1E3A8A]">{new Intl.NumberFormat("vi-VN").format(bookingSummary.totalPayment)}đ</span>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-center gap-2.5 pt-2">
-            <button
-              type="button"
-              onClick={() => setBookingSuccess(false)}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-semibold cursor-pointer"
-            >
-              Tiếp tục tra cứu
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setBookingSuccess(false)
-                onNavigate?.("home")
+      {picker && (
+        <Picker title={labels[picker]} close={() => setPicker(undefined)}>
+          {picker === "from" || picker === "to" ? (
+            <AirportList
+              value={picker === "from" ? from : to}
+              other={picker === "from" ? to : from}
+              choose={(v) => {
+                reset()
+                if (picker === "from") setFrom(v)
+                else setTo(v)
+                setPicker(undefined)
               }}
-              className="px-5 py-2.5 rounded-xl bg-[#0A2239] hover:bg-[#071726] text-white text-xs font-semibold shadow-xs cursor-pointer"
-            >
-              Về trang chủ STAYEA
-            </button>
-          </div>
-        </DialogContent>
-      </Dialog>
-    </div>
+            />
+          ) : picker === "party" ? (
+            <Passengers
+              value={party}
+              choose={(v) => {
+                reset()
+                setParty(v)
+                setPicker(undefined)
+              }}
+            />
+          ) : (
+            <FlightCalendar
+              min={picker === "returnDate" ? departure : today}
+              max={plusDays(today, 365)}
+              value={picker === "departure" ? departure : back}
+              choose={(v) => {
+                reset()
+                if (picker === "departure") {
+                  setDeparture(v)
+                  if (back < v) setBack(v)
+                } else setBack(v)
+                setPicker(undefined)
+              }}
+            />
+          )}
+        </Picker>
+      )}
+      {lookup && (
+        <BookingLookupModal
+          open
+          onClose={() => setLookup(false)}
+          initialCode={success?.bookingCode}
+          initialContact={success?.phone}
+        />
+      )}
+    </main>
   )
 }
